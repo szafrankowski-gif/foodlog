@@ -478,6 +478,11 @@ function renderSoon(ms) {
   renderSoonTimer = setTimeout(() => {
     renderSoonTimer = null;
     if (gestureActive()) { renderSoon(300); return; }
+    // 入力欄にフォーカスがある間（＝キーボードが出ている間）はDOMを差し替えない：
+    // iOSは送信タップ後もフォーカスを保つため、ここで全差し替えするとキーボード状態が壊れて硬直する。
+    // キーボードが引っ込み、操作が落ち着いてから描く（renderWhenIdleに引き継ぐ）
+    const ae = document.activeElement;
+    if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) { renderWhenIdle(); return; }
     render();
   }, ms == null ? 700 : ms);
 }
