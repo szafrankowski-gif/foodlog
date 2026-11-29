@@ -1654,7 +1654,7 @@ function aiqAdd(job) {
   job.state = "wait"; job.err = null;
   aiJobs.push(job);
   aiqSave();
-  render();
+  renderSoon(); // 送信タップ直後（キーボード格納中）の即時DOM差し替えは硬直の元：収まってから描く
   aiqRun();
 }
 function aiqCancel(id) { aiJobs = aiJobs.filter((j) => j.id !== id); aiqSave(); render(); }
@@ -1696,6 +1696,9 @@ async function aiqRun() {
   }
 }
 
+// 入力欄だけをその場で空にする（DOM差し替えなし）。全体の再描画はキーボード格納後に回す
+function clearMealInput() { const ta = $(".mealinput"); if (ta) ta.value = ""; }
+
 async function submitText() {
   const t = inputText.trim();
   if (!t || busy) return;
@@ -1708,7 +1711,9 @@ async function submitText() {
       const day = getDay(key);
       const stamp = toKey(logicalToday()) === key ? new Date().toTimeString().slice(0, 5) : null;
       inputText = ""; errMsg = "";
-      updateDay(key, { lifts: upsertLift(day.lifts, Object.assign({}, lift, { t: stamp })) });
+      clearMealInput();
+      updateDayQuiet(key, { lifts: upsertLift(day.lifts, Object.assign({}, lift, { t: stamp })) });
+      renderSoon(); // 送信直後の即時全再描画はiOSのキーボード格納と衝突して硬直の元
       return;
     }
   }
@@ -1717,6 +1722,7 @@ async function submitText() {
     const day = getDay(key);
     const stamp = toKey(logicalToday()) === key ? new Date().toTimeString().slice(0, 5) : null;
     inputText = ""; errMsg = "";
+    clearMealInput();
     const patch = Object.assign({}, local.patch);
     if (local.moves.length) patch.moves = (day.moves || []).concat(local.moves.map((mv) => Object.assign({}, mv, { t: stamp })));
     if (local.meas) patch.meas = Object.assign({}, day.meas || {}, local.meas);
@@ -1726,13 +1732,14 @@ async function submitText() {
     // v4.1 §3-1：挙上として読めるテキストは day.lifts にも正規化して同居させる（測定・メモの保存はそのまま）
     const lift = parseLiftText(t);
     if (lift) patch.lifts = upsertLift(day.lifts, Object.assign({}, lift, { t: stamp })); // 同じ日の同一種目は上書き
-    updateDay(key, patch);
+    updateDayQuiet(key, patch);
+    renderSoon(); // 送信直後の即時全再描画はiOSのキーボード格納と衝突して硬直の元
     return;
   }
   if (!apiKey()) { errMsg = "APIキーが未登録です。設定タブで登録すると送信できます。"; render(); return; }
   // AI概算は待たない：キューに積んで即座に入力欄を返す（進行はリスト上のゴースト行で見える）
   const key = toKey(cursor);
-  inputText = ""; errMsg = "";
+  inputText = ""; errMsg = ""; clearMealInput();
   aiqAdd({ kind: "meal", key, text: t, img: null, hhmm: toKey(logicalToday()) === key ? nowHHMM() : null });
 }
 
@@ -1743,7 +1750,7 @@ async function onPhotoPicked(file) {
     const key = toKey(cursor);
     const [img, exifT] = await Promise.all([resizeImage(file), photoHHMM(file, key)]);
     const hint = inputText.trim();
-    inputText = ""; errMsg = "";
+    inputText = ""; errMsg = ""; clearMealInput();
     aiqAdd({ kind: "photo", key, text: hint, img, hhmm: exifT || (toKey(logicalToday()) === key ? nowHHMM() : null) });
   } catch (e) { errMsg = `写真を読み込めませんでした：${(e && e.message) || "もう一度試してください"}`; render(); }
 }
