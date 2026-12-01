@@ -168,7 +168,7 @@ const pullHit = (dd) => {
   return (dd.lifts || []).some((r) => r.ex === "pullup" || r.ex === "latpull" || r.ex === "pulleyrow");
 };
 const LIFT_CATS = [
-  { label: "脚",   acts: ["trainGymB"], lifts: ["legpress", "legcurl", "legext", "backpress", "sideraise", "pressdown", "calfgym"] },
+  { label: "脚",   acts: ["trainGymB"], lifts: ["squat", "legpress", "legcurl", "legext", "backpress", "sideraise", "pressdown", "calfgym"] },
   { label: "押す", acts: ["trainGymA"], lifts: ["benchM", "deckfly", "machcurl"] },
   { label: "引く", acts: ["trainGymA"], lifts: ["latpull", "pulleyrow"], lock: pullHit },
 ];
@@ -219,7 +219,7 @@ const MENU = {
     { id: "situp",     name: "シットアップ（任意）",   spec: "最終セットのみ記録（lb・ポンド刻印）" },
   ],
   trainGymB: [ // 脚＋肩＋三頭（指導員管理・最終セットのみ記録）
-    { id: "legpress",  name: "レッグプレス",             spec: "最終セットのみ記録（枚）" },
+    { id: "squat",     name: "スクワット（スミスマシン）", spec: "最終セットのみ記録（kg）" },
     { id: "legcurl",   name: "レッグカール",             spec: "最終セットのみ記録（kg）" },
     { id: "legext",    name: "レッグエクステンション",   spec: "最終セットのみ記録（kg）" },
     { id: "backpress", name: "バックプレス",             spec: "最終セットのみ記録（段・補助-10kg）" },
@@ -814,7 +814,7 @@ const LIFT_DEF = [
   { id: "pressdown", label: "プレスダウン",     gym: true, loads: gymLoads("kg", 5, 50, 5) },
   { id: "calfgym",   label: "カーフ(ジム)",     gym: true, loads: gymLoads("段", 1, 14, 1) },
   // ジム記録用紙にあるがv5.2メニュー外の種目（用紙読取で記録されたときの表示・前回参照用）
-  { id: "squat",     label: "スクワット(BB)",   gym: true, loads: gymLoads("kg", 5, 70, 5) },
+  { id: "squat",     label: "スクワット(スミス)", gym: true, loads: gymLoads("kg", 10, 100, 5) }, // 2026-12-01〜スミスマシン
   { id: "conccurl",  label: "ダンベルカール",   gym: true, loads: gymLoads("kg", 5, 30, 5) },
   { id: "backext",   label: "バックエクステ",   gym: true, loads: gymLoads("段", 1, 14, 1) },
 ];
@@ -828,12 +828,12 @@ const gymUnitOf = (ex) => {
 // 用紙の印字種目構成（読取結果に欠けがあったとき、どの種目が落ちたかを伝えるために使う）
 const GYM_SHEET_EXES = {
   A: ["benchM", "deckfly", "latpull", "pulleyrow", "machcurl", "conccurl", "situp", "backext"],
-  B: ["backpress", "sideraise", "pressdown", "legpress", "legcurl", "legext", "calfgym"],
+  B: ["backpress", "sideraise", "pressdown", "squat", "legcurl", "legext", "calfgym"],
 };
 const liftLabelOf = (ex) => { const d = LIFT_DEF.find((e) => e.id === ex); return d ? d.label : ex; };
 // 挙上カードの種目チップを当日のactで絞る（ジム日はそのジムの種目、自宅系・act無しは自宅種目。カスタム種目は常に表示）
 const GYM_A_LIFTS = ["benchM", "deckfly", "latpull", "pulleyrow", "machcurl", "situp"];
-const GYM_B_LIFTS = ["legpress", "legcurl", "legext", "backpress", "sideraise", "pressdown", "calfgym"];
+const GYM_B_LIFTS = ["squat", "legcurl", "legext", "backpress", "sideraise", "pressdown", "calfgym"]; // 2026-12-01〜 legpress→スミスsquat（過去表示用にlegpress定義は残す）
 const HOME_LIFTS = ["swing1", "swing", "kbdl", "pullup", "dips"];
 function liftChoicesFor(dd) {
   const acts = dayActs(dd);
@@ -912,6 +912,7 @@ const MENU_LIFT = {
   // v5.2 ジムカード（メニューIDと挙上IDは同名）
   benchM: "benchM", deckfly: "deckfly", latpull: "latpull", pulleyrow: "pulleyrow", machcurl: "machcurl", situp: "situp",
   legpress: "legpress", legcurl: "legcurl", legext: "legext", backpress: "backpress", sideraise: "sideraise", pressdown: "pressdown", calfgym: "calfgym",
+  squat: "squat", // 2026-12-01〜 ジムBのスミスマシンスクワット
 };
 // 指定日より前（その日自身は除く）の最新記録を日付つきで返す。「前回」表示の共通入口（当日の記録を前回と呼ばないため）
 function liftLatestBefore(ex, beforeKey) {
@@ -1414,7 +1415,7 @@ const GYM_SHEET_MAP = [
   [/カール/, "machcurl"],
   [/シット/, "situp"],
   [/サイド/, "sideraise"],
-  [/スクワット/, "legpress"], // 用紙の「スクワット」印字行は実機ではレッグプレスマシン（枚数管理・欄外の21.6/36/50.4/64.8kgはその換算）
+  [/スクワット/, "squat"], // 2026-12-01〜：スクワット行の実機がレッグプレス→スミスマシン（kg）に変更。それ以前の記録はlegpress（枚）として保存済み
   [/カーフ/, "calfgym"],
   [/プーリー|ロウ|ロー/, "pulleyrow"],
 ];
