@@ -1276,6 +1276,7 @@ async function estimateFromPhoto(base64, mediaType, hint) {
     { type: "image", source: { type: "base64", media_type: mediaType, data: base64 } },
     { type: "text", text:
 `あなたは栄養士です。この食事写真に写っている品目を特定し、それぞれの栄養を推定してください。
+例外：写真が料理そのものではなく、食品パッケージ・メニュー・栄養成分表示（エネルギー/たんぱく質/脂質/炭水化物の表やスクリーンショット）の場合は、推定ではなく表示されている値を使って1品として返す。nameは画面から読める商品名（読めなければ補足メモの名前）、pはたんぱく質g・cは炭水化物gを四捨五入した整数。
 ${hint ? "補足メモ：" + hint + "\n" : ""}${NUTRITION_RULES}` },
   ];
   const raw = await callApi({ model: MODEL_PHOTO, max_tokens: 1200, messages: [{ role: "user", content }] });
