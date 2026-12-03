@@ -1385,8 +1385,11 @@ async function extractHealthData(base64, mediaType) {
   単位は用紙の印字・手書きに従う。1つのセルに2つの組が書かれている場合（書き直し・分数状の併記）は、重量が大きい方の組（重い方の重量とその回数）を採用する。3sが空欄のときは必ず1s/2sの最後の記入行を返す。斜線で消された種目・その列が空欄の種目は含めない。手書き数字がどうしても読み分けられない値だけ、その種目ごと省く（推測で埋めない）。
 ジム用紙でなければ "gym" はnull。
 
+例外2：写真が食品の栄養成分表示やパッケージ（エネルギー・たんぱく質・脂質・炭水化物の表やそのスクリーンショット）の場合は、上記の項目と"gym"はすべてnullにして "food" に以下を返す：
+{"name":"商品名（画面から読めなければnull）","p":たんぱく質gを四捨五入した整数,"c":炭水化物gを四捨五入した整数}
+
 出力はJSONオブジェクトのみ：
-{"weight":数値orNull,"muscle":数値orNull,"fatpct":数値orNull,"sleep":数値orNull,"bedtime":文字列orNull,"waketime":文字列orNull,"rhr":数値orNull,"steps":数値orNull,"aerobic":真偽値orNull,"gym":オブジェクトorNull}
+{"weight":数値orNull,"muscle":数値orNull,"fatpct":数値orNull,"sleep":数値orNull,"bedtime":文字列orNull,"waketime":文字列orNull,"rhr":数値orNull,"steps":数値orNull,"aerobic":真偽値orNull,"gym":オブジェクトorNull,"food":オブジェクトorNull}
 前置き・説明・コードフェンス不要。` },
     ] }],
   });
@@ -1398,7 +1401,8 @@ async function extractHealthData(base64, mediaType) {
            rhr: o.rhr != null && !isNaN(Number(o.rhr)) ? Math.round(Number(o.rhr)) : null,
            steps: o.steps != null && !isNaN(Number(o.steps)) ? Math.round(Number(o.steps)) : null,
            aerobic: o.aerobic === true,
-           gym: (o.gym && typeof o.gym === "object" && Array.isArray(o.gym.rows)) ? o.gym : null };
+           gym: (o.gym && typeof o.gym === "object" && Array.isArray(o.gym.rows)) ? o.gym : null,
+           food: (o.food && typeof o.food === "object" && (o.food.p != null || o.food.c != null)) ? o.food : null };
 }
 
 // ジム記録用紙の種目名→挙上ID（表記ゆれは正規表現で吸収。判定順に意味がある：プレスダウン→ベンチプレスの誤マッチ防止等）
@@ -1781,7 +1785,9 @@ async function onInbodyPicked(file) {
   try {
     const img = await resizeImage(file);
     errMsg = "";
-    aiqAdd({ kind: "sheet", key: toKey(cursor), text: "", img, hhmm: null });
+    // 入力欄のテキストは商品名のヒントに使う（栄養成分表のスクショに商品名が写っていない場合）
+    const key = toKey(cursor);
+    aiqAdd({ kind: "sheet", key, text: inputText.trim(), img, hhmm: toKey(logicalToday()) === key ? nowHHMM() : null });
   } catch (e) { errMsg = `画像を読み込めませんでした：${(e && e.message) || "もう一度試してください"}`; render(); }
 }
 
@@ -1799,6 +1805,12 @@ function applySheetResult(job, r) {
         : res.n === 0 ? `この用紙の内容は${resJP}の分としてすでに記録済みです（二重登録はしていません）。`
         : res.key === toKey(logicalToday()) ? `用紙から${res.n}種目を今日（${resJP}）の分として記録しました。${miss}`
         : `用紙の日付を「${resJP}」と読み取り、その日の分として記録しました。今日の用紙の場合は、日付欄がはっきり写るように撮り直して再アップしてください。${miss}`;
+    } else if (r.food) {
+      // 栄養成分表示のスクショ：表示値をそのまま1品として登録（名前はスクショ→入力欄の順で採用）
+      const name = (r.food.name && String(r.food.name).trim()) || (job.text || "").trim() || "栄養表示の食品";
+      const item = { name, p: Math.max(0, Math.round(Number(r.food.p) || 0)), c: Math.max(0, Math.round(Number(r.food.c) || 0)) };
+      updateDayQuiet(job.key, { foods: getDay(job.key).foods.concat(stampFoods([item], job.key, job.hhmm)), comment: null });
+      errMsg = `栄養成分表示から「${name}」（P${item.p}／C${item.c}）を記録しました。`;
     } else if (r.weight == null && r.muscle == null && r.fatpct == null && r.sleep == null && r.bedtime == null && r.waketime == null && r.rhr == null && r.steps == null && !r.aerobic) {
       errMsg = "数値を読み取れませんでした。数値が写った画面で撮り直してみてください。";
     } else {
