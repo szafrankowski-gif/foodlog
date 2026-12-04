@@ -1673,7 +1673,7 @@ function aiqAdd(job) {
   aiJobs.push(job);
   aiqSave();
   renderSoon(); // 送信タップ直後（キーボード格納中）の即時DOM差し替えは硬直の元：収まってから描く
-  aiqRun();
+  setTimeout(aiqRun, 1200); // AI呼び出しもキーボード格納が終わってから始める
 }
 function aiqCancel(id) { aiJobs = aiJobs.filter((j) => j.id !== id); aiqSave(); render(); }
 function aiqRetry(id) { const j = aiJobs.find((x) => x.id === id); if (j) { j.state = "wait"; j.err = null; aiqSave(); render(); aiqRun(); } }
