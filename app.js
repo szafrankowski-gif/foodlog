@@ -805,6 +805,7 @@ const LIFT_DEF = [
   { id: "pulleyrow", label: "プーリーロウ",     gym: true, loads: gymLoads("kg", 5, 70, 5) },
   { id: "machcurl",  label: "マシンカール",     gym: true, loads: gymLoads("kg", 10, 80, 5) }, // kg刻印スタック（10〜80kg・5刻み）を実機写真で確認
   { id: "situp",     label: "シットアップ",     gym: true, loads: gymLoads("lb", 20, 170, 10) }, // Paramount製スタック：刻印はポンド（20〜170・10刻み）
+  { id: "sidebend",  label: "サイドベント",     gym: true, loads: gymLoads("kg", 5, 50, 5) }, // 腹斜筋。シットアップの代替枠（2026-12-06〜・用紙は手書き行）
   // ジムB 脚＋肩＋三頭
   { id: "legpress",  label: "レッグプレス",     gym: true, loads: gymLoads("枚", 1, 14, 1) },
   { id: "legcurl",   label: "レッグカール",     gym: true, loads: gymLoads("kg", 5, 70, 5) },
@@ -832,7 +833,7 @@ const GYM_SHEET_EXES = {
 };
 const liftLabelOf = (ex) => { const d = LIFT_DEF.find((e) => e.id === ex); return d ? d.label : ex; };
 // 挙上カードの種目チップを当日のactで絞る（ジム日はそのジムの種目、自宅系・act無しは自宅種目。カスタム種目は常に表示）
-const GYM_A_LIFTS = ["benchM", "deckfly", "latpull", "pulleyrow", "machcurl", "situp"];
+const GYM_A_LIFTS = ["benchM", "deckfly", "latpull", "pulleyrow", "machcurl", "situp", "sidebend"];
 const GYM_B_LIFTS = ["squat", "legcurl", "legext", "backpress", "sideraise", "pressdown", "calfgym"]; // 2026-12-01〜 legpress→スミスsquat（過去表示用にlegpress定義は残す）
 const HOME_LIFTS = ["swing1", "swing", "kbdl", "pullup", "dips"];
 function liftChoicesFor(dd) {
@@ -1425,6 +1426,7 @@ const GYM_SHEET_MAP = [
   [/コンセントレーション|ダンベル.?カール/, "conccurl"],
   [/カール/, "machcurl"],
   [/シット/, "situp"],
+  [/サイド.?ベン[トド]/, "sidebend"], // 「サイド」単独（→サイドレイズ）より先に判定する
   [/サイド/, "sideraise"],
   [/スクワット/, "squat"], // 2026-12-01〜：スクワット行の実機がレッグプレス→スミスマシン（kg）に変更。それ以前の記録はlegpress（枚）として保存済み
   [/カーフ/, "calfgym"],
