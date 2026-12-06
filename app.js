@@ -230,13 +230,16 @@ const MENU = {
   // v5.3確定：自宅は負荷の軸で3枚。量＝軽めの負荷で回数／重さ＝重く少なく（爆発系・片手・デッドを集約）／軽め＝回復。量↔重さを週替わり（波状・番は加重懸垂の前回表示で判断）
   homeA: [ // 量の日（約18分）：軽めの負荷で回数を積む
     { id: "wupSwing", name: "アップ：両手スイング",   spec: "KB16 ×10" },
+    { id: "pullapart", name: "バンド・プルアパート（任意）", spec: "バンドA/C 15回×2・リアデルト/僧帽中部" }, // v5.5体系整理 §4-1：アップ枠に固定
     { id: "boxjump",  name: "ボックスジャンプ",       spec: "3×3・軽め・リズム確認" },
     { id: "swing2",   name: "両手スイング",           spec: "KB24 10×3・テンポとフロート重視" },
     { id: "wpullup",  name: "加重懸垂",               spec: "+16kg 6-8×3" },
     { id: "wdips",    name: "加重ディップス（任意）", spec: "+16kg 10×3" },
+    { id: "cossack",  name: "コサックスクワット（任意）", spec: "自重 左右5×2・内転筋/前額面" }, // v5.5体系整理 §4-3
   ],
   homeB: [ // 重さの日（約25分）：重く少なく。爆発系・片手・デッドはこの日に集約
     { id: "wupSwing", name: "アップ：両手スイング",   spec: "KB16 ×10" },
+    { id: "pullapart", name: "バンド・プルアパート（任意）", spec: "バンドA/C 15回×2・リアデルト/僧帽中部" }, // v5.5体系整理 §4-1：アップ枠に固定
     { id: "boxjump",  name: "ボックスジャンプ",       spec: "3-5×3・全力・接地40-60/回" },
     { id: "swing1",   name: "片手スイング（主役）",   spec: "KB24 左右5×3（→育てて左右8×5＝32kg購入再審議ライン）" },
     { id: "kbdl",     name: "KBデッドリフト",         spec: "KB24 8×3" },
@@ -246,6 +249,7 @@ const MENU = {
     { id: "swing2",   name: "両手スイング",         spec: "KB24 10×2" },
     { id: "pullupBW", name: "懸垂",                 spec: "自重 5×2" },
     { id: "mobility", name: "キャリー or モビリティ", spec: "ファーマーズキャリー 16+24kg 30秒×3 ／ 足首プログラム・ムーブメントフロー" },
+    { id: "sideplank", name: "サイドプランク（任意）", spec: "左右30秒×1〜2・腹斜/中臀筋" }, // v5.5体系整理 §4-2
   ],
   trainA: [ // 脚＋引く力（週1）
     { id: "tgu",       name: "TGU（任意・習得枠）",      spec: "軽量（靴 or 5kgDB）左右1・16kgまで育てば正式昇格検討" },
@@ -794,6 +798,10 @@ const LIFT_DEF = [
   { id: "swing1",    label: "片手スイング", loads: ["KB16", "KB24"] },
   { id: "swing",     label: "両手スイング", loads: ["KB16", "KB24"] },
   { id: "kbdl",      label: "KBデッド",     loads: ["KB16", "KB24"] },
+  // v5.5体系整理 §4：横・回旋面の補完3種（負荷欄は任意・昇級目安なし）
+  { id: "pullapart", label: "プルアパート",   loads: ["バンドA", "バンドC"] },
+  { id: "cossack",   label: "コサックSQ",    loads: ["自重"] },
+  { id: "sideplank", label: "サイドプランク", loads: ["30秒", "45秒", "60秒"] },
   { id: "pullup",    label: "懸垂",         loads: ["自重", "+5", "+8", "+12", "+16", "+20", "+24"] }, // +24=KB24を吊るす
   { id: "dips",      label: "ディップス",   loads: ["自重", "+5", "+8", "+12", "+16", "+20", "+24"] }, // v5.2で任意枠に降格（主力はジムのベンチ+デッキフライ）
   { id: "bulgarian", label: "ブルガリアン", loads: ["自重", "KB16", "KB24"] }, // v5.2でレッグプレスに役割移管・マスタには残置
@@ -835,7 +843,7 @@ const liftLabelOf = (ex) => { const d = LIFT_DEF.find((e) => e.id === ex); retur
 // 挙上カードの種目チップを当日のactで絞る（ジム日はそのジムの種目、自宅系・act無しは自宅種目。カスタム種目は常に表示）
 const GYM_A_LIFTS = ["benchM", "deckfly", "latpull", "pulleyrow", "machcurl", "situp", "sidebend"];
 const GYM_B_LIFTS = ["squat", "legcurl", "legext", "backpress", "sideraise", "pressdown", "calfgym"]; // 2026-12-01〜 legpress→スミスsquat（過去表示用にlegpress定義は残す）
-const HOME_LIFTS = ["swing1", "swing", "kbdl", "pullup", "dips"];
+const HOME_LIFTS = ["swing1", "swing", "kbdl", "pullup", "dips", "pullapart", "cossack", "sideplank"];
 function liftChoicesFor(dd) {
   const acts = dayActs(dd);
   let ids = [];
@@ -910,6 +918,8 @@ const MENU_LIFT = {
   bulgarian: "bulgarian", pullup: "pullup", slrdl: "rdl", swing: "swing", push: "dips",
   // v5.2 自宅カード
   swing1: "swing1", swing2: "swing", kbdl: "kbdl", wpullup: "pullup", wdips: "dips", pullupBW: "pullup",
+  pullapart: "pullapart", cossack: "cossack", sideplank: "sideplank", // v5.5体系整理 §4の補完3種
+
   // v5.2 ジムカード（メニューIDと挙上IDは同名）
   benchM: "benchM", deckfly: "deckfly", latpull: "latpull", pulleyrow: "pulleyrow", machcurl: "machcurl", situp: "situp",
   legpress: "legpress", legcurl: "legcurl", legext: "legext", backpress: "backpress", sideraise: "sideraise", pressdown: "pressdown", calfgym: "calfgym",
