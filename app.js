@@ -1055,7 +1055,7 @@ function latestBody(field) {
 // 係数・撤退線・判定ログは data.bulk_config（日付キー以外の特別キー。_mで他キー同様にGist同期）に外出し＝ハードコードしない
 const BULK_DEF = {
   coef: { p_base: 1.9, p_training: 2.2, p_cap: 2.5, c_rest: 4.5, c_training: 5.5, f_floor: 0.8 },
-  exit_lines: { weight_stop: 64.0, weight_goal: 64.5, fat_stop: 16.0, deadline: "2027-04-30", signed: "2026-09-15", signer: "本人" },
+  exit_lines: { weight_stop: 64.0, weight_goal: 64.5, fat_stop: 16.0, waist_base: 80, waist_stop_delta: 2, deadline: "2027-04-30", signed: "2026-09-15", signer: "本人" },
   judgments: [],
   exit_history: [],
 };
@@ -1133,6 +1133,24 @@ function monthProgressCount(ym) {
   }
   return Object.keys(hit).length;
 }
+// 撤退線改正第1号（2026-12-07承認）：体脂肪ガードは二重条件。BIA7日平均がfat_stop以上、かつ腹囲が基準から所定の増分以上のときだけ発動。
+// BIAは睡眠・水分で一晩大きく変動しうるため、腹囲で計器の誤報を除外する（根拠の実測値はデータ側のexit_historyに記録）。防護意図は不変
+function waistLatest(when) {
+  const limit = toKey(when);
+  let v = null;
+  for (const k of Object.keys(data).sort()) {
+    if (!isDayKey(k) || k > limit) continue;
+    const w = data[k] && data[k].meas && data[k].meas.waist;
+    if (w != null && w !== "" && !isNaN(Number(w))) v = Number(w);
+  }
+  return v;
+}
+function fatGuardHit(fat, el, when) {
+  if (fat == null || fat < el.fat_stop) return false;
+  if (el.waist_base == null || el.waist_stop_delta == null) return true; // 改正前データ互換：単独条件のまま
+  const w = waistLatest(when);
+  return w != null && w >= el.waist_base + el.waist_stop_delta;
+}
 // 判定マトリクス（上から順に評価）。judgments＝それ以前の判定ログ（F2ヶ月連続・加速3連続の参照用）
 function computeJudgment(ym, judgments) {
   const el = bulkCfg().exit_lines;
@@ -1145,9 +1163,9 @@ function computeJudgment(ym, judgments) {
   const pj = judgments.find((j) => j.month === prevYm(ym));
   const pj2 = judgments.find((j) => j.month === prevYm(prevYm(ym)));
   let verdict = "cruise", note = "";
-  if ((wCur != null && wCur >= el.weight_stop) || (fCur != null && fCur >= el.fat_stop)) {
+  if ((wCur != null && wCur >= el.weight_stop) || fatGuardHit(fCur, el, monthEnd(ym))) {
     verdict = "stop";
-    note = (wCur != null && wCur >= el.weight_stop) ? `${el.weight_stop}kg到達` : `体脂肪${el.fat_stop}%到達`;
+    note = (wCur != null && wCur >= el.weight_stop) ? `${el.weight_stop}kg到達` : `体脂肪${el.fat_stop}%＋腹囲${el.waist_base + el.waist_stop_delta}cm到達`;
   } else if ((W != null && W > 0.7) || (F != null && F > 0.3 && pj && pj.F != null && pj.F > 0.3)) {
     verdict = "headwind";
   } else if (W != null && W < 0.5 && F != null && F <= 0 && L >= 2) {
@@ -1188,7 +1206,7 @@ function airflowState() {
   const fat = fatMA7(today);
   const m = today.getMonth() + 1;
   if (wr != null && wr >= el.weight_stop) return { icon: "🚩", kind: "stop", text: `${el.weight_stop}kg到達。中間評価へ` };
-  if (fat != null && fat >= el.fat_stop) return { icon: "🚩", kind: "stop", text: `体脂肪${el.fat_stop}%ライン到達。中間評価へ` };
+  if (fatGuardHit(fat, el, today)) return { icon: "🚩", kind: "stop", text: `体脂肪${el.fat_stop}%＋腹囲${el.waist_base + el.waist_stop_delta}cmライン到達。中間評価へ` };
   if (toKey(today) > el.deadline) return { icon: "🚩", kind: "stop", text: "増量期間の一区切り（開始9ヶ月）。中間評価へ" };
   const last = cfg.judgments[cfg.judgments.length - 1] || null;
   if (last && last.verdict === "stop") return { icon: "🚩", kind: "stop", text: `停止：${last.note || "中間評価へ"}。チーム会議へ` };
@@ -1211,7 +1229,7 @@ function judgmentExportText(j) {
     `L（主要4種目の前進数）：${j.L}`,
     `weight_ref：${G.wr ?? "—"}kg／係数：P ${cfg.coef.p_base}/${cfg.coef.p_training}・C ${cfg.coef.c_rest}/${cfg.coef.c_training}`,
     `現在の目標：P ${G.pBase}/${G.pTrain}g・C適量帯下端 ${G.cRest}/${G.cTrain}g`,
-    `判定基準：STOP=体重${cfg.exit_lines.weight_stop}kg or 体脂肪${cfg.exit_lines.fat_stop}%／減速=W>+0.7 or F>+0.3×2ヶ月／加速=W<+0.5 かつ F≤0 かつ L≥2`,
+    `判定基準：STOP=体重${cfg.exit_lines.weight_stop}kg or（体脂肪${cfg.exit_lines.fat_stop}% かつ 腹囲${cfg.exit_lines.waist_base + cfg.exit_lines.waist_stop_delta}cm以上）／減速=W>+0.7 or F>+0.3×2ヶ月／加速=W<+0.5 かつ F≤0 かつ L≥2`,
   ].join("\n");
 }
 
@@ -2959,7 +2977,7 @@ function renderSettings() {
         <div class="settitle">🧭 撤退線（増量フェーズの3線・封印）</div>
         <div class="setdesc" style="line-height:1.9">
           ⚖️ <b style="color:var(--text)">${el.weight_goal}kg</b> — 目標到達 → 維持へ移行（${el.weight_stop}kgで中間評価）<br>
-          🔥 <b style="color:var(--text)">${el.fat_stop}%</b> — 体脂肪7日平均 → 停止・チーム会議<br>
+          🔥 <b style="color:var(--text)">${el.fat_stop}%</b>＋腹囲<b style="color:var(--text)">${el.waist_base + el.waist_stop_delta}cm</b> — 体脂肪7日平均が超え、かつ腹囲が基準+${el.waist_stop_delta}cmの二重条件 → 停止・チーム会議（改正第1号 2026-12-07）<br>
           📅 <b style="color:var(--text)">${dl}</b> — 開始9ヶ月 → 結果に関わらず一区切り
         </div>
         <div style="font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding-top:8px">この3線は増量開始時の判断です。変更にはチーム会議を経ること —— ${esc(el.signed)} ${esc(el.signer)}</div>
