@@ -222,7 +222,7 @@ const MENU = {
     { id: "squat",     name: "スクワット（スミスマシン）", spec: "最終セットのみ記録（kg）" },
     { id: "legcurl",   name: "レッグカール",             spec: "最終セットのみ記録（kg）" },
     { id: "legext",    name: "レッグエクステンション",   spec: "最終セットのみ記録（kg）" },
-    { id: "backpress", name: "バックプレス",             spec: "最終セットのみ記録（段・補助-10kg）" },
+    { id: "backpress", name: "バックプレス",             spec: "最終セットのみ記録（段・2026-12-07から補助なし）" },
     { id: "sideraise", name: "サイドレイズ（マシン）",   spec: "最終セットのみ記録（lb・ポンド刻印）" },
     { id: "pressdown", name: "プレスダウン",             spec: "最終セットのみ記録（kg）" },
     { id: "calfgym",   name: "カーフレイズ（ジム）",     spec: "最終セットのみ記録（段）" },
@@ -870,7 +870,7 @@ const fmtLoad = (l) => { const s = String(l ?? ""); return /^[+＋]\d/.test(s) ?
 // レッグプレスはジム実測（2026-11-19・カード余白の書き込み）。他マシンの実測が手に入り次第この表に同形式で追加する
 const LIFT_CONV = {
   legpress: { unit: "枚", kg: (n) => 21.6 + (n - 1) * 14.4 }, // 1枚=21.6kg・以降1枚ごとに+14.4kg
-  backpress: { note: "補助-10kg" }, // 段数で重さが決まるマシンだが負荷軽減機構があり、常時-10kgで実施
+  // backpress の「補助-10kg」注記は2026-12-07に撤去：以降は補助なしで実施（〜12/4の記録は-10kg補助つきの段数。移行の経緯は12/7のworkout.noteに記録）
   calfgym: { unit: "段", kg: (n) => (10 + (n - 1) * 15) * 0.45359237 }, // スタック刻印はポンド：1段=10lb・以降1段ごとに+15lb
   situp: { unit: "lb", kg: (n) => n * 0.45359237 },     // Paramount製スタック：数値刻印＝ポンド
   sideraise: { unit: "lb", kg: (n) => n * 0.45359237 }, // 同上
