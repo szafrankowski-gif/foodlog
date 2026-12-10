@@ -814,6 +814,8 @@ const LIFT_DEF = [
   { id: "machcurl",  label: "マシンカール",     gym: true, loads: gymLoads("kg", 10, 80, 5) }, // kg刻印スタック（10〜80kg・5刻み）を実機写真で確認
   { id: "situp",     label: "シットアップ",     gym: true, loads: gymLoads("lb", 20, 170, 10) }, // Paramount製スタック：刻印はポンド（20〜170・10刻み）
   { id: "sidebend",  label: "サイドベント",     gym: true, loads: gymLoads("kg", 5, 50, 5) }, // 腹斜筋。シットアップの代替枠（2026-12-06〜・用紙は手書き行）
+  { id: "standingrow", label: "スタンディングロー", gym: true, loads: gymLoads("kg", 10, 80, 5) }, // 肩/僧帽（2026-12-10〜・用紙⑧の手書き行）
+  { id: "deadlift",  label: "デッドリフト",     gym: true, loads: gymLoads("kg", 20, 120, 5) }, // 2026-12-10〜・用紙欄外の手書き
   // ジムB 脚＋肩＋三頭
   { id: "legpress",  label: "レッグプレス",     gym: true, loads: gymLoads("枚", 1, 14, 1) },
   { id: "legcurl",   label: "レッグカール",     gym: true, loads: gymLoads("kg", 5, 70, 5) },
@@ -842,7 +844,7 @@ const GYM_SHEET_EXES = {
 const liftLabelOf = (ex) => { const d = LIFT_DEF.find((e) => e.id === ex); return d ? d.label : ex; };
 // 挙上カードの種目チップを当日のactで絞る（ジム日はそのジムの種目、自宅系・act無しは自宅種目。カスタム種目は常に表示）
 const GYM_A_LIFTS = ["benchM", "deckfly", "latpull", "pulleyrow", "machcurl", "situp", "sidebend"];
-const GYM_B_LIFTS = ["squat", "legcurl", "legext", "backpress", "sideraise", "pressdown", "calfgym"]; // 2026-12-01〜 legpress→スミスsquat（過去表示用にlegpress定義は残す）
+const GYM_B_LIFTS = ["squat", "legcurl", "legext", "backpress", "sideraise", "pressdown", "calfgym", "standingrow", "deadlift"]; // 2026-12-01〜 legpress→スミスsquat（過去表示用にlegpress定義は残す）。standingrow/deadliftは2026-12-10〜
 const HOME_LIFTS = ["swing1", "swing", "kbdl", "pullup", "dips", "pullapart", "cossack", "sideplank"];
 function liftChoicesFor(dd) {
   const acts = dayActs(dd);
@@ -1458,6 +1460,8 @@ const GYM_SHEET_MAP = [
   [/サイド/, "sideraise"],
   [/スクワット/, "squat"], // 2026-12-01〜：スクワット行の実機がレッグプレス→スミスマシン（kg）に変更。それ以前の記録はlegpress（枚）として保存済み
   [/カーフ/, "calfgym"],
+  [/スタンディング/, "standingrow"], // 「ロー」単独（→プーリーロウ）より先に判定する
+  [/デッドリフト|デッド|^DL$/i, "deadlift"],
   [/プーリー|ロウ|ロー/, "pulleyrow"],
 ];
 // 読み取ったジム用紙を記録に反映：挙上（最終セットのみ）＋act＋メニューチェック。対象日は用紙の最新列の日付（読めなければ表示中の日）
