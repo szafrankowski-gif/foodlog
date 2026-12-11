@@ -211,7 +211,7 @@ function onceNote(storeKey, scope, active) {
 // 旧trainA/trainBは過去日の表示用に残置（新規トグルUIには出さない）
 const MENU = {
   trainGymA: [ // 押す＋引く（指導員管理・最終セットのみ記録）
-    { id: "benchM",    name: "ベンチプレス（マシン）", spec: "指導員の指示重量・最終セットのみ記録（kg）" },
+    { id: "benchM",    name: "ベンチプレス（フリー）", spec: "指導員の指示重量・最終セットはスポッター付き・最終セットのみ記録（kg）" }, // v5.5追補：実態はフリーのバーベル（idは履歴保持のためbenchMのまま）
     { id: "deckfly",   name: "デッキフライ",           spec: "最終セットのみ記録（lb・ポンド刻印）" },
     { id: "latpull",   name: "ラットプルダウン",       spec: "最終セットのみ記録（段）" },
     { id: "pulleyrow", name: "プーリーロウ",           spec: "最終セットのみ記録（kg）" },
@@ -807,15 +807,16 @@ const LIFT_DEF = [
   { id: "bulgarian", label: "ブルガリアン", loads: ["自重", "KB16", "KB24"] }, // v5.2でレッグプレスに役割移管・マスタには残置
   { id: "rdl",       label: "RDL(片脚)",    loads: ["KB16", "KB24"] },         // v5.2廃止（KBデッドに吸収）・過去記録の表示用に残置
   // ジムA 押す＋引く
-  { id: "benchM",    label: "ベンチ(マシン)",   gym: true, loads: gymLoads("kg", 5, 70, 5) },
+  { id: "benchM",    label: "ベンチプレス(フリー)", gym: true, loads: gymLoads("kg", 5, 100, 5) }, // v5.5追補：実態はフリーバーベル（idは履歴保持のためbenchMのまま）
   { id: "deckfly",   label: "デッキフライ",     gym: true, loads: gymLoads("lb", 20, 200, 10) }, // Paramount製スタック：刻印はポンド（20〜200・10刻み）
   { id: "latpull",   label: "ラットプル",       gym: true, loads: gymLoads("段", 1, 14, 1) },
   { id: "pulleyrow", label: "プーリーロウ",     gym: true, loads: gymLoads("kg", 5, 70, 5) },
   { id: "machcurl",  label: "マシンカール",     gym: true, loads: gymLoads("kg", 10, 80, 5) }, // kg刻印スタック（10〜80kg・5刻み）を実機写真で確認
   { id: "situp",     label: "シットアップ",     gym: true, loads: gymLoads("lb", 20, 170, 10) }, // Paramount製スタック：刻印はポンド（20〜170・10刻み）
   { id: "sidebend",  label: "サイドベント",     gym: true, loads: gymLoads("kg", 5, 50, 5) }, // 腹斜筋。シットアップの代替枠（2026-12-06〜・用紙は手書き行）
-  { id: "standingrow", label: "スタンディングロー", gym: true, loads: gymLoads("kg", 10, 80, 5) }, // 肩/僧帽（2026-12-10〜・用紙⑧の手書き行）
-  { id: "deadlift",  label: "デッドリフト",     gym: true, loads: gymLoads("kg", 20, 120, 5) }, // 2026-12-10〜・用紙欄外の手書き
+  { id: "standingrow", label: "スタンディングロウ(マシン)", gym: true, loads: gymLoads("kg", 10, 80, 5) }, // 肩/僧帽（2026-12-10〜・マシンカールの台を流用）
+  { id: "deadlift",  label: "デッドリフト(床引き・バーベル)", gym: true, loads: gymLoads("kg", 10, 120, 5) }, // 2026-12-10〜・用紙欄外の手書き
+  { id: "deadliftM", label: "デッドリフト(マシン)", gym: true, loads: gymLoads("kg", 10, 120, 5) }, // v5.5追補：床引きと並行して試行中のマシン版を別系列で記録
   // ジムB 脚＋肩＋三頭
   { id: "legpress",  label: "レッグプレス",     gym: true, loads: gymLoads("枚", 1, 14, 1) },
   { id: "legcurl",   label: "レッグカール",     gym: true, loads: gymLoads("kg", 5, 70, 5) },
@@ -844,7 +845,7 @@ const GYM_SHEET_EXES = {
 const liftLabelOf = (ex) => { const d = LIFT_DEF.find((e) => e.id === ex); return d ? d.label : ex; };
 // 挙上カードの種目チップを当日のactで絞る（ジム日はそのジムの種目、自宅系・act無しは自宅種目。カスタム種目は常に表示）
 const GYM_A_LIFTS = ["benchM", "deckfly", "latpull", "pulleyrow", "machcurl", "situp", "sidebend"];
-const GYM_B_LIFTS = ["squat", "legcurl", "legext", "backpress", "sideraise", "pressdown", "calfgym", "standingrow", "deadlift"]; // 2026-12-01〜 legpress→スミスsquat（過去表示用にlegpress定義は残す）。standingrow/deadliftは2026-12-10〜
+const GYM_B_LIFTS = ["squat", "legcurl", "legext", "backpress", "sideraise", "pressdown", "calfgym", "standingrow", "deadlift", "deadliftM"]; // 2026-12-01〜 legpress→スミスsquat（過去表示用にlegpress定義は残す）。standingrow/deadlift系は2026-12-10〜
 const HOME_LIFTS = ["swing1", "swing", "kbdl", "pullup", "dips", "pullapart", "cossack", "sideplank"];
 function liftChoicesFor(dd) {
   const acts = dayActs(dd);
@@ -1461,6 +1462,7 @@ const GYM_SHEET_MAP = [
   [/スクワット/, "squat"], // 2026-12-01〜：スクワット行の実機がレッグプレス→スミスマシン（kg）に変更。それ以前の記録はlegpress（枚）として保存済み
   [/カーフ/, "calfgym"],
   [/スタンディング/, "standingrow"], // 「ロー」単独（→プーリーロウ）より先に判定する
+  [/マシン.?デッド|デッド.?マシン/, "deadliftM"], // マシン版は床引きより先に判定
   [/デッドリフト|デッド|^DL$/i, "deadlift"],
   [/プーリー|ロウ|ロー/, "pulleyrow"],
 ];
