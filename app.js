@@ -828,7 +828,8 @@ const LIFT_DEF = [
   // ジム記録用紙にあるがv5.2メニュー外の種目（用紙読取で記録されたときの表示・前回参照用）
   { id: "squat",     label: "スクワット(スミス)", gym: true, loads: gymLoads("kg", 10, 100, 5) }, // 2026-12-01〜スミスマシン
   { id: "conccurl",  label: "ダンベルカール",   gym: true, loads: gymLoads("kg", 5, 30, 5) },
-  { id: "backext",   label: "バックエクステ",   gym: true, loads: gymLoads("段", 1, 14, 1) },
+  { id: "backext",   label: "バック・エクステンション", gym: true, loads: gymLoads("段", 1, 14, 1) }, // v5.5追補：ジムカードAの⑧（過去分の遡及入力はせず今後から記録）
+  { id: "inclineM",  label: "インクラインプレス(マシン)", gym: true, loads: gymLoads("kg", 5, 100, 5) }, // v5.5追補：2026-12-11デビュー・胸上部
 ];
 // ジム種目の正しい負荷単位（マスタのloadsから導出）。段・枚のマシンに用紙のkg印字が付いていても、この単位に正規化する
 const gymUnitOf = (ex) => {
@@ -844,7 +845,7 @@ const GYM_SHEET_EXES = {
 };
 const liftLabelOf = (ex) => { const d = LIFT_DEF.find((e) => e.id === ex); return d ? d.label : ex; };
 // 挙上カードの種目チップを当日のactで絞る（ジム日はそのジムの種目、自宅系・act無しは自宅種目。カスタム種目は常に表示）
-const GYM_A_LIFTS = ["benchM", "deckfly", "latpull", "pulleyrow", "machcurl", "situp", "sidebend"];
+const GYM_A_LIFTS = ["benchM", "inclineM", "deckfly", "latpull", "pulleyrow", "machcurl", "situp", "sidebend", "backext"]; // inclineM/backextは2026-12-11（v5.5追補）から
 const GYM_B_LIFTS = ["squat", "legcurl", "legext", "backpress", "sideraise", "pressdown", "calfgym", "standingrow", "deadlift", "deadliftM"]; // 2026-12-01〜 legpress→スミスsquat（過去表示用にlegpress定義は残す）。standingrow/deadlift系は2026-12-10〜
 const HOME_LIFTS = ["swing1", "swing", "kbdl", "pullup", "dips", "pullapart", "cossack", "sideplank"];
 function liftChoicesFor(dd) {
@@ -1446,8 +1447,9 @@ async function extractHealthData(base64, mediaType) {
 // ジム記録用紙の種目名→挙上ID（表記ゆれは正規表現で吸収。判定順に意味がある：プレスダウン→ベンチプレスの誤マッチ防止等）
 const GYM_SHEET_MAP = [
   [/プレス.?ダウン/, "pressdown"],
-  [/バック.?エクステンション/, "backext"],
+  [/バック.?エクステ/, "backext"],
   [/バック.?プレス/, "backpress"],
+  [/インクライン/, "inclineM"], // 「ベンチ」等より先に判定
   [/ベンチ/, "benchM"],
   [/デッキ|フライ/, "deckfly"],
   [/ラット/, "latpull"],
