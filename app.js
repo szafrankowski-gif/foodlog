@@ -1237,6 +1237,37 @@ function judgmentExportText(j) {
   ].join("\n");
 }
 
+// ---------- 公式栄養マスタ（v5.6指示・2026-12-15）----------
+// 定番の既製品はAI概算でなくメーカー公式の栄養成分値で記録する。
+// 正本はdbのfood_masterコレクション（追記・公式値改定はチャット側の運用。Code側で一括シードしない）。
+// 端末にはlocalStorageへキャッシュし、オフラインやdbから取得できないときも直近の内容で照合する。
+// マッチはAI概算の結果にだけ適用（手動入力と既存レコードには触れない＝マスタ改定は遡及しない）。
+const FOODMASTER_KEY = "mealog:foodmaster";
+let foodMaster = [];
+try { const _fm = JSON.parse(localStorage.getItem(FOODMASTER_KEY) || "[]"); if (Array.isArray(_fm)) foodMaster = _fm; } catch (e) {}
+// 正規化は最小限（NFKC・小文字化・空白除去のみ）。味違い等の誤マッチ防止は、表記ゆれをaliasesに足して対応する
+const fmNorm = (s) => String(s || "").normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+function matchFoodMaster(name) {
+  const n = fmNorm(name);
+  if (!n) return null;
+  for (const m of foodMaster) {
+    if (!m || !m.name || m.p == null || m.c == null) continue;
+    const cands = [m.name].concat(Array.isArray(m.aliases) ? m.aliases : []);
+    if (m.brand) cands.push(m.brand + m.name, m.name + "（" + m.brand + "）");
+    if (cands.some((c) => fmNorm(c) === n)) return m;
+  }
+  return null;
+}
+function applyFoodMaster(items) {
+  return (items || []).map((f) => {
+    const m = matchFoodMaster(f && f.name);
+    if (!m) return f;
+    const out = Object.assign({}, f, { p: Math.max(0, Math.round(Number(m.p) || 0)), c: Math.max(0, Math.round(Number(m.c) || 0)), src: "master" });
+    for (const k of ["veg", "omega3", "fiber", "cat"]) if (m[k] != null) out[k] = m[k]; // チップ系フラグはマスタ側の指定があるときだけ上書き
+    return out;
+  });
+}
+
 // ---------- Anthropic API ----------
 const NUTRITION_RULES = `各品目について次を判定：
 - p: たんぱく質g(整数)
@@ -1735,7 +1766,7 @@ async function aiqRun() {
           job.state = "error";
           job.err = job.kind === "photo" ? "写真から品目を読み取れませんでした（✕で取り消し→テキストで補足を）" : "読み取れませんでした（タップで再試行・✕で取り消し）";
         } else {
-          updateDayQuiet(job.key, { foods: getDay(job.key).foods.concat(stampFoods(items, job.key, job.hhmm)), comment: null });
+          updateDayQuiet(job.key, { foods: getDay(job.key).foods.concat(stampFoods(applyFoodMaster(items), job.key, job.hhmm)), comment: null });
           aiJobs = aiJobs.filter((j) => j.id !== job.id);
         }
       }
@@ -1852,9 +1883,9 @@ function applySheetResult(job, r) {
     } else if (r.food) {
       // 栄養成分表示のスクショ：表示値をそのまま1品として登録（名前はスクショ→入力欄の順で採用）
       const name = (r.food.name && String(r.food.name).trim()) || (job.text || "").trim() || "栄養表示の食品";
-      const item = { name, p: Math.max(0, Math.round(Number(r.food.p) || 0)), c: Math.max(0, Math.round(Number(r.food.c) || 0)) };
+      const item = applyFoodMaster([{ name, p: Math.max(0, Math.round(Number(r.food.p) || 0)), c: Math.max(0, Math.round(Number(r.food.c) || 0)) }])[0];
       updateDayQuiet(job.key, { foods: getDay(job.key).foods.concat(stampFoods([item], job.key, job.hhmm)), comment: null });
-      errMsg = `栄養成分表示から「${name}」（P${item.p}／C${item.c}）を記録しました。`;
+      errMsg = `栄養成分表示から「${name}」（P${item.p}／C${item.c}${item.src === "master" ? "・公式値" : ""}）を記録しました。`;
     } else if (r.weight == null && r.muscle == null && r.fatpct == null && r.sleep == null && r.bedtime == null && r.waketime == null && r.rhr == null && r.steps == null && !r.aerobic) {
       errMsg = "数値を読み取れませんでした。数値が写った画面で撮り直してみてください。";
     } else {
@@ -2421,7 +2452,7 @@ function renderLog() {
         return ghost + rows.map((r) => r.o === "f" ? `
           <div class="foodrow">
             <button class="timechip mono" data-ftime="${r.i}" title="タップで時刻を修正">${r.f.t ? esc(r.f.t) : "--:--"}</button>
-            <div class="foodname"><span class="nm">${esc(r.f.name)}</span><span class="badges">${r.f.veg?"🥬":""}${r.f.omega3?"🐟":""}${r.f.fiber?"🌾":""}</span></div>
+            <div class="foodname"><span class="nm">${esc(r.f.name)}</span><span class="badges">${r.f.veg?"🥬":""}${r.f.omega3?"🐟":""}${r.f.fiber?"🌾":""}${r.f.src==="master"?'<span style="font-size:9px;color:var(--muted);border:1px solid var(--muted);border-radius:4px;padding:0 3px;margin-left:3px;vertical-align:1px">公式</span>':""}</span></div>
             <div class="foodnums">
               <span class="mono" style="color:var(--ice);font-size:17px">${r.f.p}<small style="color:var(--muted)">P</small></span>
               <span class="mono" style="color:var(--muted);font-size:15px">${r.f.c ?? 0}<small>C</small></span>
