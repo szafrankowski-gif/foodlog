@@ -78,7 +78,7 @@ function carbBarColor(carbs, floor) {
 }
 // v5.4 §1：Cは「下限」でなく「適量帯」の両側表示（片側表示が帯の上に出る食べ方を誘発していた）。
 // 帯上端＝下端×1.16を10g丸め（例：310→360、372→430）。表示用でありハードリミットではない。判定エンジン・係数は無変更
-const carbCapOf = (floor) => Math.round(floor * 1.16 / 10) * 10;
+const carbCapOf = (floor) => isMaintPhase() ? floor + 50 : Math.round(floor * 1.16 / 10) * 10; // v5.7 §1-3：維持モードの帯幅は+50g固定（例：239〜289／300〜350）。増量はv5.4の×1.16・10g丸めのまま
 // v5.4 §2：増える5条件（直近7日・94日分の相関分析で確定）。消灯も事実のみ・責めない
 function thriveLights(anchorKey) {
   const [y, m, d] = anchorKey.split("-").map(Number);
@@ -278,6 +278,8 @@ const MENU_NOTE = {
 
 // v5.4追補（2026-11-16・140日データ準拠）：習慣化が完了した食材（乳製品・果物・緑黄色野菜・卵）はチップから卒業し、
 // 直近28日で衰退した食材に枠を集中。判定はhit(f)（名前・タグ・catの複合）で行う
+const FIBER_GOAL = 21; // v5.7 §2：食物繊維の日次目標g（バー表示のライン。上はいくらでも可）
+const SOUP_RE = /ラーメン|らーめん|らあめん|タンメン|つけ麺|カップ麺|カップヌードル|インスタント麺|即席麺|サッポロ一番|正麺|チキンラーメン|どん兵衛|赤いきつね|緑のたぬき|ちゃんぽん/; // v5.7 §4：即席麺・ラーメン系（スープ残しトグルの対象）
 const PACE = [
   { key: "saba",       label: "🐟 鯖缶・青魚", target: 2, color: "#5FC9DE", hit: (f) => !!f.omega3 || f.cat === "saba" },
   { key: "nuts",       label: "🥜 ナッツ",     target: 3, color: "#C9A86C", hit: (f) => /ナッツ|アーモンド|くるみ|クルミ|胡桃|カシュー/.test(f.name || "") },
@@ -285,6 +287,8 @@ const PACE = [
   { key: "soy",        label: "🫘 納豆・豆腐", target: 3, color: "#9D8CE0", hit: (f) => /納豆|豆腐|厚揚げ|高野豆腐|豆乳|枝豆/.test(f.name || "") },
   { key: "shellLiver", label: "🦪 貝・レバー", target: 1, color: "#F0B458", hit: (f) => f.cat === "shell" || f.cat === "liver" },
   { key: "seaweed",    label: "🌿 海藻",       target: 3, color: "#7FD68B", hit: (f) => /わかめ|ワカメ|若布|海苔|のり佃煮|めかぶ|メカブ|もずく|モズク|ひじき|昆布/.test(f.name || "") },
+  // v5.7 §3：ビタミンC不足は頻度の問題＝チップで扱う（栄養監査2026-12-16）。焼き芋・さつまいもはC源として認定。「柿の種」(菓子)は除外
+  { key: "citrus",     label: "🍊 柑橘・C源",  target: 5, color: "#F4A460", hit: (f) => /みかん|ミカン|蜜柑|キウイ|いちご|イチゴ|苺|オレンジ|グレープフルーツ|レモン|ゆず|柚子|すだち|かぼす|はっさく|八朔|デコポン|いよかん|ぽんかん|きんかん|金柑|柑橘|シークワーサー|柿(?!の種)|焼き?[いや]も|焼き芋|さつまいも|サツマイモ|薩摩芋|安納芋|紅はるか|シルクスイート|スイートポテト|干し芋|ほしいも/.test(f.name || "") },
 ];
 
 const SEED = {
@@ -1063,18 +1067,26 @@ const BULK_DEF = {
   exit_lines: { weight_stop: 64.0, weight_goal: 64.5, fat_stop: 16.0, waist_base: 80, waist_stop_delta: 2, deadline: "2027-04-30", signed: "2026-09-15", signer: "本人" },
   judgments: [],
   exit_history: [],
+  // v5.7 維持モード（2026-12-16登頂→移行）。phaseの実効値はデータ側（bulk_config）が正：ここは未同期時のフォールバックのみ
+  phase: "bulk",
+  maint_box: { low: 64.0, high: 65.5 }, // 体重の箱（weight_goalの後継。審判は7日平均・単日無罪）
 };
 const BULK_START_YM = "2026-09"; // v4.2運用開始月（この月末から判定）
 const isDayKey = (k) => /^\d{4}-\d{2}-\d{2}$/.test(k);
 function bulkCfg() {
   const c = (data && data.bulk_config) || {};
-  return {
+  // Object.assign({}, c, …)で未知フィールド（milestones・phase_start等）を保存時に落とさない（saveBulkはこの戻り値を正本として書き戻すため）
+  return Object.assign({}, c, {
     coef: Object.assign({}, BULK_DEF.coef, c.coef || {}),
     exit_lines: Object.assign({}, BULK_DEF.exit_lines, c.exit_lines || {}),
     judgments: Array.isArray(c.judgments) ? c.judgments : [],
     exit_history: Array.isArray(c.exit_history) ? c.exit_history : [],
-  };
+    phase: c.phase || BULK_DEF.phase,
+    maint_box: Object.assign({}, BULK_DEF.maint_box, c.maint_box || {}),
+    maint_offset_g: Number(c.maint_offset_g) || 0, // 維持の月次判定で承認された帯シフト（±10g/日単位の累積）
+  });
 }
+const isMaintPhase = () => bulkCfg().phase === "maintenance";
 function saveBulk(patch) {
   data.bulk_config = Object.assign({}, bulkCfg(), patch, { _m: Date.now() });
   save();
@@ -1100,8 +1112,55 @@ function goalsFor(anchorKey) {
   if (wr == null) return { wr: null, pBase: GOALS.proteinBase, pTrain: GOALS.proteinTrain, pCap: null,
     cRest: GOALS.carbFloorRest, cTrain: GOALS.carbFloorTrain, fFloor: null };
   const r = (x) => Math.round(wr * x);
+  // v5.7：維持モードでは月次判定で承認された帯シフト（maint_offset_g・g/日）をC帯下端に加算（P・f_floorは不変）
+  const off = bulkCfg().phase === "maintenance" ? (bulkCfg().maint_offset_g || 0) : 0;
   return { wr: Math.round(wr * 10) / 10, pBase: r(cf.p_base), pTrain: r(cf.p_training), pCap: r(cf.p_cap),
-    cRest: r(cf.c_rest), cTrain: r(cf.c_training), fFloor: r(cf.f_floor) };
+    cRest: r(cf.c_rest) + off, cTrain: r(cf.c_training) + off, fFloor: r(cf.f_floor) };
+}
+// ---- v5.7 §1-5 推定1RMトラッキング：kg単位の主軸種目のみ・Epley式。推定値（過大評価バイアスあり）・傾向を見る用 ----
+const E1RM_EXES = ["benchM", "inclineM", "squat", "deadlift", "deadliftM"];
+function e1rmOf(rec) {
+  const m = /^([\d.]+)kg$/.exec(String((rec && rec.load) ?? ""));
+  if (!m || rec.reps == null || isNaN(Number(rec.reps))) return null;
+  return Math.round(Number(m[1]) * (1 + Number(rec.reps) / 30) * 10) / 10;
+}
+// 当月の種目別最高e1RM（記録がない種目はキーなし）
+function e1rmMonthMax(ym) {
+  const out = {};
+  for (const k of Object.keys(data)) {
+    if (!isDayKey(k) || !k.startsWith(ym + "-")) continue;
+    for (const r of ((data[k] && data[k].lifts) || [])) {
+      if (!E1RM_EXES.includes(r.ex)) continue;
+      const v = e1rmOf(r);
+      if (v != null && (out[r.ex] == null || v > out[r.ex])) out[r.ex] = v;
+    }
+  }
+  return out;
+}
+// 月次トレンド：当月に記録のある種目のうち、直前の記録月の最高値を上回った種目数
+function e1rmTrend(ym) {
+  const cur = e1rmMonthMax(ym);
+  let up = 0, total = 0;
+  for (const ex of Object.keys(cur)) {
+    total++;
+    let prev = null;
+    for (let p = prevYm(ym); p >= BULK_START_YM; p = prevYm(p)) {
+      const v = e1rmMonthMax(p)[ex];
+      if (v != null) { prev = v; break; }
+    }
+    if (prev == null || cur[ex] > prev) up++;
+  }
+  return { up, total };
+}
+// 当月の腹囲測定回数（週1継続の確認用）
+function waistCount(ym) {
+  let n = 0;
+  for (const k of Object.keys(data)) {
+    if (!isDayKey(k) || !k.startsWith(ym + "-")) continue;
+    const w = data[k] && data[k].meas && data[k].meas.waist;
+    if (w != null && w !== "" && !isNaN(Number(w))) n++;
+  }
+  return n;
 }
 // トレ後2時間以内のC集計（§1）：その日の最後の挙上記録時刻を起点に、2時間以内の食事Cを合算
 function postTrainCarb(day) {
@@ -1156,9 +1215,52 @@ function fatGuardHit(fat, el, when) {
   const w = waistLatest(when);
   return w != null && w >= el.waist_base + el.waist_stop_delta;
 }
+// ---- v5.7 §1-4 維持モードの月次判定：問いは「増えたか」でなく「箱内率・挙上トレンド・腹囲継続」 ----
+// 調整は帯シフト（±10g/日）提案・採否は従来どおり本人承認制。二重鍵（体脂肪＋腹囲）は現行どおり有効
+function computeMaintJudgment(ym, judgments, cfg) {
+  const el = cfg.exit_lines, box = cfg.maint_box;
+  const me = monthEnd(ym);
+  const wCur = weightMA7(me), wPrev = weightMA7(monthEnd(prevYm(ym)));
+  const fCur = fatMA7(me);
+  const rd = (v) => v == null ? null : Math.round(v * 10) / 10;
+  const W = (wCur != null && wPrev != null) ? rd(wCur - wPrev) : null;
+  // 箱内率：当月の各日の7日平均が箱内にあった割合（平均が計算できた日のみ分母）
+  let nIn = 0, nAll = 0;
+  const [yy, mm] = ym.split("-").map(Number);
+  for (let d = 1; d <= me.getDate(); d++) {
+    const w = weightMA7(new Date(yy, mm - 1, d));
+    if (w == null) continue;
+    nAll++;
+    if (w >= box.low && w <= box.high) nIn++;
+  }
+  const boxRate = nAll ? Math.round(nIn / nAll * 100) : null;
+  const E = e1rmTrend(ym);      // 挙上トレンド（kg主軸種目の月次e1RM前進数）
+  const waistN = waistCount(ym); // 腹囲の週1測定継続
+  const L = monthProgressCount(ym);
+  let verdict = "cruise", note = "";
+  if (fatGuardHit(fCur, el, me)) {
+    verdict = "stop";
+    note = `体脂肪${el.fat_stop}%＋腹囲${el.waist_base + el.waist_stop_delta}cm到達`;
+  } else if (wCur != null && wCur > box.high) {
+    verdict = "headwind"; // 箱の上抜け傾向 → 帯−10g提案
+  } else if (wCur != null && wCur < box.low) {
+    verdict = "tailwind"; // 箱の下抜け傾向 → 帯+10g提案
+  }
+  if (verdict === "cruise" && wCur == null) note = "体重データ不足のため巡航扱い";
+  // 挙上の停滞サイン：当月を含む3ヶ月続けて前進ゼロなら診断フローの起動を促す（判定自体は変えない）
+  const pj = judgments.find((j) => j.month === prevYm(ym));
+  const pj2 = judgments.find((j) => j.month === prevYm(prevYm(ym)));
+  if (E.total > 0 && E.up === 0 && pj && pj.e1rm && pj.e1rm.up === 0 && pj2 && pj2.e1rm && pj2.e1rm.up === 0) {
+    note = (note ? note + "／" : "") + "挙上停滞サイン（3ヶ月前進なし）：診断フローへ";
+  }
+  return { month: ym, W, F: fCur != null ? rd(fCur) : null, L, boxRate, e1rm: E, waistN,
+    verdict, approved: false, consulted: false, applied_coef_delta: 0, applied_band_delta_g: 0, note };
+}
 // 判定マトリクス（上から順に評価）。judgments＝それ以前の判定ログ（F2ヶ月連続・加速3連続の参照用）
 function computeJudgment(ym, judgments) {
-  const el = bulkCfg().exit_lines;
+  const cfg0 = bulkCfg();
+  if (cfg0.phase === "maintenance") return computeMaintJudgment(ym, judgments, cfg0);
+  const el = cfg0.exit_lines;
   const wCur = weightMA7(monthEnd(ym)), wPrev = weightMA7(monthEnd(prevYm(ym)));
   const fCur = fatMA7(monthEnd(ym)), fPrev = fatMA7(monthEnd(prevYm(ym)));
   const rd = (v) => v == null ? null : Math.round(v * 10) / 10;
@@ -1210,6 +1312,19 @@ function airflowState() {
   const wr = weightRefFor(toKey(today));
   const fat = fatMA7(today);
   const m = today.getMonth() + 1;
+  // v5.7 維持モード：審判は箱（7日平均・単日無罪）。旧weight_stopの「チーム会議へ」表示は廃止。二重鍵は現行どおり有効
+  if (cfg.phase === "maintenance") {
+    const box = cfg.maint_box;
+    if (fatGuardHit(fat, el, today)) return { icon: "🚩", kind: "stop", text: `体脂肪${el.fat_stop}%＋腹囲${el.waist_base + el.waist_stop_delta}cmライン到達。中間評価へ` };
+    const j = cfg.judgments.find((x) => x.month === prevYm(ymOf(today)) && x.approved && x.applied_band_delta_g);
+    if (j && j.verdict === "tailwind") return { icon: "🌤", kind: "tail", text: `帯+10g適用中 — ${m}月末までの試験` };
+    if (j && j.verdict === "headwind") return { icon: "🌧", kind: "head", text: `帯−10g適用中 — あなたのせいではなく気流の話` };
+    if (wr == null) return { icon: "⛅", kind: "cruise", text: `維持気流：巡航 — 次の判定 ${m}/末` };
+    const wa = Math.round(wr * 10) / 10;
+    if (wr > box.high) return { icon: "🌥", kind: "head", text: `箱の上側（7日平均${wa}）— 単日は無罪。月末に帯調整を検討` };
+    if (wr < box.low) return { icon: "🌦", kind: "tail", text: `箱の下側（7日平均${wa}）— 単日は無罪。月末に帯調整を検討` };
+    return { icon: "⛅", kind: "cruise", text: `維持気流：箱内（${box.low}〜${box.high}）— いまのペースで。次の判定 ${m}/末` };
+  }
   if (wr != null && wr >= el.weight_stop) return { icon: "🚩", kind: "stop", text: `${el.weight_stop}kg到達。中間評価へ` };
   if (fatGuardHit(fat, el, today)) return { icon: "🚩", kind: "stop", text: `体脂肪${el.fat_stop}%＋腹囲${el.waist_base + el.waist_stop_delta}cmライン到達。中間評価へ` };
   if (toKey(today) > el.deadline) return { icon: "🚩", kind: "stop", text: "増量期間の一区切り（開始9ヶ月）。中間評価へ" };
@@ -1226,6 +1341,20 @@ const VERDICT_LABEL = { tailwind: "🌤 追い風要請", headwind: "🌧 向か
 function judgmentExportText(j) {
   const cfg = bulkCfg();
   const G = goalsFor(toKey(logicalToday()));
+  if (j.boxRate !== undefined) {
+    // v5.7 維持モードの書き出し
+    return [
+      `【foodlog 月次判定データ ${j.month}（維持モード）】`,
+      `判定：${VERDICT_LABEL[j.verdict] || j.verdict}${j.note ? `（${j.note}）` : ""}`,
+      `箱内率：${j.boxRate ?? "データ不足"}%（箱 ${cfg.maint_box.low}〜${cfg.maint_box.high}kg・7日平均）`,
+      `挙上トレンド：${j.e1rm ? `${j.e1rm.up}/${j.e1rm.total}種目が推定1RM前進` : "—"}（Epley・kg主軸種目）`,
+      `腹囲測定：${j.waistN ?? 0}回/月`,
+      `W（体重ペースkg/月）：${j.W ?? "データ不足"}／F（体脂肪7日平均%）：${j.F ?? "—"}`,
+      `weight_ref：${G.wr ?? "—"}kg／係数：C ${cfg.coef.c_rest}/${cfg.coef.c_training}・帯シフト ${cfg.maint_offset_g >= 0 ? "+" : ""}${cfg.maint_offset_g}g/日`,
+      `現在の目標：P ${G.pBase}/${G.pTrain}g・C適量帯下端 ${G.cRest}/${G.cTrain}g`,
+      `判定基準：上抜け＝月末7日平均が箱の上→帯−10g提案／下抜け＝箱の下→帯+10g提案／STOP＝体脂肪${cfg.exit_lines.fat_stop}% かつ 腹囲${cfg.exit_lines.waist_base + cfg.exit_lines.waist_stop_delta}cm以上`,
+    ].join("\n");
+  }
   return [
     `【foodlog 月次判定データ ${j.month}】`,
     `判定：${VERDICT_LABEL[j.verdict] || j.verdict}${j.note ? `（${j.note}）` : ""}`,
@@ -1265,6 +1394,7 @@ function applyFoodMaster(items) {
     if (!m) return f;
     const out = Object.assign({}, f, { p: Math.max(0, Math.round(Number(m.p) || 0)), c: Math.max(0, Math.round(Number(m.c) || 0)), src: "master" });
     for (const k of ["veg", "omega3", "fiber", "cat"]) if (m[k] != null) out[k] = m[k]; // チップ系フラグはマスタ側の指定があるときだけ上書き
+    if (m.fb != null && !isNaN(Number(m.fb))) out.fb = Math.max(0, Math.round(Number(m.fb))); // v5.7：公式の食物繊維gがあれば採用
     return out;
   });
 }
@@ -1277,6 +1407,7 @@ const NUTRITION_RULES = `各品目について次を判定：
 - omega3: オメガ3が豊富な魚か(鯖/いわし/あじ/鮭/さんま等の青魚・鮭ならtrue。ツナ・白身魚はfalse)
 - fiber: 食物繊維が豊富か(海藻/きのこ/豆類/野菜/全粒穀物/玄米等ならtrue)
 - cat: 食材カテゴリ。鯖の缶詰なら"saba"、それ以外の魚(鮭/いわし/あじ/さんま/白身魚/生魚/焼き魚、および鯖の生・焼き)なら"fish"、ツナ缶なら"tuna"、牛・ラム等の赤身肉(焼肉/ステーキ/牛丼含む)なら"red"、貝類(あさり/牡蠣/しじみ/ホタテ等)なら"shell"、鶏レバー・レバー(焼き鳥のレバー串含む)なら"liver"、いずれでもなければ""(空文字)
+- fb: 食物繊維g(整数・概算。例：ご飯茶碗1杯=1、玄米茶碗1杯=3、納豆1パック=3、野菜小鉢=2、きのこ類=2、海藻=1、さつまいも100g=2。繊維がほぼ無い食品は0)
 - t: 食べた時刻。本文に時刻の記載があれば"HH:MM"形式（例：「21時に」→"21:00"、「昼12時半」→"12:30"）。記載がなければnull
 重要——重量と栄養素を混同しない：
 - 品名に添えられたg数（「白米258g」「鶏むね200g」等）は食材の重さであり、栄養素の量ではない。重さが分かる場合は成分換算に使う（例：炊いた白米258g→c約95・p約6、鶏むね肉200g→p約44）。糖質gを食材の重さと同じ値にしない。
@@ -1287,7 +1418,7 @@ const NUTRITION_RULES = `各品目について次を判定：
 - きなこ餅：1個＝p3・c27（切り餅1個＋きなこ砂糖）
 - ご飯類（白米・玄米）で量の記載がない場合：茶碗1杯（炊きあがり200g）として換算する（白米＝p5・c74、玄米＝p6・c68）。大盛り・丼と明記されたときだけ1.5倍
 - ご飯類のg表記は炊きあがり（茶碗に盛った状態）の重さとして換算する。生米として換算しない（炊いた白米100g＝p3・c37、炊いた玄米100g＝p3・c34。例：玄米230g→p6・c79）
-出力はJSON配列のみ。各要素は {"name":品名,"p":int,"c":int,"veg":bool,"omega3":bool,"fiber":bool,"cat":string,"t":文字列orNull}。
+出力はJSON配列のみ。各要素は {"name":品名,"p":int,"c":int,"fb":int,"veg":bool,"omega3":bool,"fiber":bool,"cat":string,"t":文字列orNull}。
 前置き・説明・コードフェンス・マークダウンは一切不要。`;
 
 async function callApi(body) {
@@ -1321,6 +1452,8 @@ function parseItems(raw) {
   const parsed = JSON.parse(raw.replace(/```json|```/g, "").trim());
   return parsed.filter((x) => x && x.name).map((x) => {
     const it = { name: String(x.name), p: Math.max(0, Math.round(Number(x.p) || 0)), c: Math.max(0, Math.round(Number(x.c) || 0)) };
+    const fb = Math.round(Number(x.fb)); // v5.7 §2：食物繊維g。0も保存する（「概算済みでゼロ」と「未概算」を区別）
+    if (Number.isFinite(fb) && fb >= 0) it.fb = fb;
     if (x.veg) it.veg = true;
     if (x.omega3) it.omega3 = true;
     if (x.fiber) it.fiber = true;
@@ -2145,15 +2278,19 @@ function renderLog() {
       // v4.2 §3-2 月次判定カード：巡航月は出さない。承認するまで係数は変わらない（自動適用しない）
       const j = pendingJudgment();
       if (!j) return "";
+      const mj = j.boxRate !== undefined; // v5.7：維持モードの判定（指標と承認内容が異なる）
       const delta = j.verdict === "tailwind" ? 0.5 : -0.5;
       const gDelta = G.wr != null ? `＝約${delta > 0 ? "+" : "−"}${Math.round(G.wr * Math.abs(delta))}g/日` : "";
       const el = bulkCfg().exit_lines;
+      const mbox = bulkCfg().maint_box;
       return `<div class="section" style="padding-top:0;padding-bottom:10px"><div class="card" style="padding:12px 14px">
-        <div style="font-size:15px;font-weight:600">${VERDICT_LABEL[j.verdict]}（${j.month} 月次判定）${j.note ? `<span style="font-weight:400;color:var(--muted)"> — ${esc(j.note)}</span>` : ""}</div>
+        <div style="font-size:15px;font-weight:600">${VERDICT_LABEL[j.verdict]}（${j.month} 月次判定${mj ? "・維持" : ""}）${j.note ? `<span style="font-weight:400;color:var(--muted)"> — ${esc(j.note)}</span>` : ""}</div>
         <div style="font-size:13px;color:var(--muted);margin-top:6px;line-height:1.7">
-          W 体重ペース：<b class="mono" style="color:var(--text)">${j.W ?? "—"}</b> kg/月（減速&gt;+0.7／加速&lt;+0.5）<br>
+          ${mj ? `箱内率：<b class="mono" style="color:var(--text)">${j.boxRate ?? "—"}</b>%（7日平均が箱${mbox.low}〜${mbox.high}内にあった日の割合）<br>
+          挙上トレンド：<b class="mono" style="color:var(--text)">${j.e1rm ? `${j.e1rm.up}/${j.e1rm.total}` : "—"}</b> 種目が推定1RM前進（kg主軸種目）<br>
+          腹囲測定：<b class="mono" style="color:var(--text)">${j.waistN ?? 0}</b>回/月（週1継続が目安）<br>` : `W 体重ペース：<b class="mono" style="color:var(--text)">${j.W ?? "—"}</b> kg/月（減速&gt;+0.7／加速&lt;+0.5）<br>
           F 体脂肪変化：<b class="mono" style="color:var(--text)">${j.F ?? "—"}</b> pt/月（減速は+0.3が2ヶ月連続／加速はF≤0）<br>
-          L 挙上前進：<b class="mono" style="color:var(--text)">${j.L}</b>/4種目（加速はL≥2）<br>
+          L 挙上前進：<b class="mono" style="color:var(--text)">${j.L}</b>/4種目（加速はL≥2）<br>`}
           ${(() => {
             // v5.4追補2 §2：周径囲（上腕・大腿）は月1周期。判定時に前回値との差分を併記し、当月未測定なら1行だけ促す
             const end = toKey(monthEnd(j.month)), start = j.month + "-01";
@@ -2182,7 +2319,9 @@ function renderLog() {
         </div>
         <div class="setrow" style="margin-top:10px">
           ${j.verdict === "stop"
-            ? `<span style="font-size:13px;color:var(--amber)">停止ライン（${el.weight_stop}kg／${el.fat_stop}%）。チーム会議で中間評価を。</span>`
+            ? `<span style="font-size:13px;color:var(--amber)">${mj ? `二重鍵（体脂肪${el.fat_stop}%＋腹囲）到達` : `停止ライン（${el.weight_stop}kg／${el.fat_stop}%）`}。チーム会議で中間評価を。</span>`
+            : mj
+            ? `<button class="setbtn" data-bulkapprove="${j.month}">承認する（帯 ${j.verdict === "tailwind" ? "+" : "−"}10g/日）</button>`
             : `<button class="setbtn" data-bulkapprove="${j.month}">承認する（C帯 ${delta > 0 ? "+" : "−"}${Math.abs(delta)}g/kg${gDelta}）</button>`}
           <button class="setbtn ghost" data-bulkconsult="${j.month}">チームと相談（データ書き出し）</button>
         </div>
@@ -2298,6 +2437,19 @@ function renderLog() {
         const ptc = postTrainCarb(day);
         if (!ptc) return "";
         return `<div style="font-size:13px;color:${ptc.c >= 40 ? "var(--green)" : "var(--muted)"};margin-top:6px">🕑 トレ後2h以内のC：<b class="mono">${ptc.c}</b>g（目安40〜60g）${ptc.c >= 40 ? " ✓" : ""}</div>`;
+      })()}
+      ${(() => {
+        // v5.7 §2 繊維バー：0→21g・糖質バーと同じ文法（目標ライン到達で緑・上はいくらでも可）。fbを持つ食品がある日だけ表示＝過去日に0gバーを出さない
+        if (!(day.foods || []).some((f) => f.fb != null)) return "";
+        const fbSum = (day.foods || []).reduce((a, f) => a + (Number(f.fb) || 0), 0);
+        const met = fbSum >= FIBER_GOAL;
+        return `<div style="display:flex;align-items:center;gap:10px;margin-top:10px">
+          <div style="flex-shrink:0;font-size:13px;color:var(--muted)">🌾 繊維</div>
+          <div class="hbar" style="position:relative;overflow:hidden">
+            <div class="fill" style="width:${Math.min(fbSum / FIBER_GOAL, 1) * 100}%;background:${met ? "var(--green)" : "#C98C5F"}"></div>
+          </div>
+          <span class="mono" style="flex-shrink:0;font-size:14px;color:${met ? "var(--green)" : "var(--muted)"}">${fbSum}/${FIBER_GOAL}g${met ? " ✓" : ""}</span>
+        </div>`;
       })()}
     </div>`;
       const gauge = gaugeBig ? `
@@ -2453,7 +2605,7 @@ function renderLog() {
         return ghost + rows.map((r) => r.o === "f" ? `
           <div class="foodrow">
             <button class="timechip mono" data-ftime="${r.i}" title="タップで時刻を修正">${r.f.t ? esc(r.f.t) : "--:--"}</button>
-            <div class="foodname"><span class="nm">${esc(r.f.name)}</span><span class="badges">${r.f.veg?"🥬":""}${r.f.omega3?"🐟":""}${r.f.fiber?"🌾":""}${r.f.src==="master"?'<span style="font-size:9px;color:var(--muted);border:1px solid var(--muted);border-radius:4px;padding:0 3px;margin-left:3px;vertical-align:1px">公式</span>':""}</span></div>
+            <div class="foodname"><span class="nm">${esc(r.f.name)}</span><span class="badges">${r.f.veg?"🥬":""}${r.f.omega3?"🐟":""}${r.f.fiber?"🌾":""}${r.f.src==="master"?'<span style="font-size:9px;color:var(--muted);border:1px solid var(--muted);border-radius:4px;padding:0 3px;margin-left:3px;vertical-align:1px">公式</span>':""}${SOUP_RE.test(r.f.name||"")?`<button data-soup="${r.i}" style="font-size:10px;padding:1px 7px;margin-left:5px;border-radius:9px;border:1px solid ${r.f.soupLeft?"var(--green)":"var(--muted)"};background:none;color:${r.f.soupLeft?"var(--green)":"var(--muted)"}">${r.f.soupLeft?"スープ残し✓":"スープ残した？"}</button>`:""}</span></div>
             <div class="foodnums">
               <span class="mono" style="color:var(--ice);font-size:17px">${r.f.p}<small style="color:var(--muted)">P</small></span>
               <span class="mono" style="color:var(--muted);font-size:15px">${r.f.c ?? 0}<small>C</small></span>
@@ -2534,11 +2686,16 @@ function renderLog() {
         : `<span style="color:var(--muted)">今月 <b class="mono" style="color:var(--text)">${pace >= 0 ? "+" : ""}${pace.toFixed(1)}</b>kg（方向の判定は月次・上の気流欄）</span>`;
       const mus = latestBody("muscle");
       const fat = latestBody("fatpct");
+      // v5.7 §1-2：維持モードは箱（7日平均の審判）。箱内＝緑✓・はみ出し＝注意の一言（単日は無罪）。旧「目標64.5」「64kg中間評価」表示は役目を終えた
+      const mnt = isMaintPhase();
+      const mb = bulkCfg().maint_box;
+      const inBox = mnt && bp.cur >= mb.low && bp.cur <= mb.high;
       return `<div class="section" style="padding-top:0;padding-bottom:8px"><div class="card" style="padding:12px 14px">
-        <div style="font-size:15px">⚖️ <b class="mono">${fmt1(day.weight) || "—"}</b>kg（7日平均 <b class="mono">${bp.cur.toFixed(1)}</b>）｜目標 <b class="mono">${GOALS.weightTarget}</b></div>
+        <div style="font-size:15px">⚖️ <b class="mono">${fmt1(day.weight) || "—"}</b>kg（7日平均 <b class="mono" style="${mnt ? `color:${inBox ? "var(--green)" : "var(--amber)"}` : ""}">${bp.cur.toFixed(1)}</b>）｜${mnt ? `箱 <b class="mono">${mb.low}〜${mb.high}</b>${inBox ? ` <span style="color:var(--green)">✓</span>` : ""}` : `目標 <b class="mono">${GOALS.weightTarget}</b>`}</div>
+        ${mnt && !inBox ? `<div style="font-size:13px;color:var(--amber);margin-top:4px">箱の${bp.cur > mb.high ? "上" : "下"}側（7日平均）— 単日は無罪。調整は月次判定で</div>` : ""}
         <div style="font-size:13px;margin-top:6px">${paceTxt}</div>
         ${mus ? `<div style="font-size:13px;color:var(--muted);margin-top:4px">筋量 <b class="mono" style="color:var(--green)">${mus.v}</b>kg${fat ? ` ・体脂肪 <b class="mono">${fat.v}</b>%` : ""}</div>` : ""}
-        ${onceNote("mealog:mid64", "mid64", bp.cur >= GOALS.midReview) ? `<div style="font-size:13px;color:var(--green);margin-top:4px">📍 ${GOALS.midReview}kg到達。パフォーマンス再評価のタイミングです（チーム会議へ）。</div>` : ""}
+        ${!mnt && onceNote("mealog:mid64", "mid64", bp.cur >= GOALS.midReview) ? `<div style="font-size:13px;color:var(--green);margin-top:4px">📍 ${GOALS.midReview}kg到達。パフォーマンス再評価のタイミングです（チーム会議へ）。</div>` : ""}
       </div></div>`;
     })()}
     ${(() => {
@@ -2590,7 +2747,16 @@ function renderLog() {
           </div>`;
         }).join("")}
       </div>
-      <div class="pacenote">目安：鯖缶・青魚2・ナッツ3・きのこ2・納豆/豆腐3・貝/レバー1（レバーは50〜80g/回・週2上限）・海藻3／週。乳製品・果物・緑黄色野菜・卵は習慣化済みのため卒業。月曜に0から再スタート、日曜が締め${wi.remain > 0 ? `（今週あと${wi.remain}日）` : "（今日が最終日）"}</div>
+      <div class="pacenote">目安：鯖缶・青魚2・ナッツ3・きのこ2・納豆/豆腐3・貝/レバー1（レバーは50〜80g/回・週2上限）・海藻3・柑橘/C源5／週。乳製品・緑黄色野菜・卵は習慣化済みのため卒業。月曜に0から再スタート、日曜が締め${wi.remain > 0 ? `（今週あと${wi.remain}日）` : "（今日が最終日）"}</div>
+      ${(() => {
+        // v5.7 §4：週次サマリ＝即席麺・ラーメン系の回数とスープ残し回数（事実のみ・裁定しない）
+        let soup = 0, left = 0;
+        for (let i = 0; i < wi.dayN; i++) {
+          const dd = data[toKey(new Date(wi.start.getFullYear(), wi.start.getMonth(), wi.start.getDate() + i))];
+          ((dd && dd.foods) || []).forEach((f) => { if (SOUP_RE.test(f.name || "")) { soup++; if (f.soupLeft) left++; } });
+        }
+        return soup ? `<div class="pacenote" style="margin-top:6px">🍜 即席麺・ラーメン系 今週${soup}回・うちスープ残し${left}回（任意記録・塩分の簡易監査）</div>` : "";
+      })()}
       ${(() => {
         // v5.4 §2：増える5条件の5灯（C→トレ→睡眠のデバッグ順を画面が教える。消灯も事実のみ）
         const L = thriveLights(key);
@@ -2810,6 +2976,28 @@ function renderReview() {
       <div class="seclabel">⚖️ 体重の推移</div>
       ${weightChart(days)}
     </div>
+    ${(() => {
+      // v5.7 §1-5 推定1RM（月次・kg主軸種目のみ）。数値列の簡易表示＝月ごとの最高e1RM
+      const months = [];
+      for (let ym = "2026-11"; ym <= ymOf(logicalToday()); ym = nextYm(ym)) months.push(ym);
+      const rows = E1RM_EXES.map((ex) => {
+        const vals = months.map((ym) => e1rmMonthMax(ym)[ex]);
+        if (!vals.some((v) => v != null)) return "";
+        return `<div style="display:flex;justify-content:space-between;gap:8px;font-size:13.5px;padding:3px 0">
+          <span>${esc(liftLabelOf(ex))}</span>
+          <span class="mono" style="color:var(--text)">${vals.map((v) => v == null ? "—" : v).join(" → ")}</span>
+        </div>`;
+      }).filter(Boolean);
+      if (!rows.length) return "";
+      return `<div class="chartbox">
+        <div class="seclabel">🏋️ 推定1RM（月次）</div>
+        <div class="card" style="padding:10px 14px">
+          <div style="font-size:12px;color:var(--muted);margin-bottom:4px">${months.map((m) => m.slice(5) + "月").join(" → ")}（kg）</div>
+          ${rows.join("")}
+        </div>
+        <div class="chartnote">Epley式（最終セット×(1+回数/30)）。推定値・過大評価バイアスあり。傾向を見る用</div>
+      </div>`;
+    })()}
     <div class="chartbox">
       <div class="seclabel">💪 骨格筋量の推移</div>
       ${compChart(days, "muscle", "#7FD68B", "kg")}
@@ -3016,7 +3204,7 @@ function renderSettings() {
         return `<div class="card setbox">
         <div class="settitle">🧭 撤退線（増量フェーズの3線・封印）</div>
         <div class="setdesc" style="line-height:1.9">
-          ⚖️ <b style="color:var(--text)">${el.weight_goal}kg</b> — 目標到達 → 維持へ移行（${el.weight_stop}kgで中間評価）<br>
+          ⚖️ <b style="color:var(--text)">${el.weight_goal}kg</b> — 目標到達 → 維持へ移行${isMaintPhase() ? `<span style="color:var(--green)">（✅ 2026-12-16登頂・維持モード運用中：箱 ${bulkCfg().maint_box.low}〜${bulkCfg().maint_box.high}kg）</span>` : `（${el.weight_stop}kgで中間評価）`}<br>
           🔥 <b style="color:var(--text)">${el.fat_stop}%</b>＋腹囲<b style="color:var(--text)">${el.waist_base + el.waist_stop_delta}cm</b> — 体脂肪7日平均が超え、かつ腹囲が基準+${el.waist_stop_delta}cmの二重条件 → 停止・チーム会議（改正第1号 2026-12-07）<br>
           📅 <b style="color:var(--text)">${dl}</b> — 開始9ヶ月 → 結果に関わらず一区切り
         </div>
@@ -3055,7 +3243,7 @@ function renderSettings() {
           <b>v2＝実績ベース判定</b>：運動日/休養日は宣言でなく、その日の実績（筋トレ1種目以上チェック・登攀・柔術・山行）から自動判定。有酸素（Zone2）トグルは週次実績の記録のみで糖質目標には影響しない（Fitbit等のワークアウト画面スクショを📊に読ませると自動ON）。<br>
           歩数はスクショ📊から参考表示のみ（目標・警告には使わない。休養日で15,000歩超の日だけ補給の一言が出ます）。<br>
           筋トレ：ジムA（押す＋引く）＋ジムB（脚）の週2マスト＋自宅＝量（+16kg回数）/重さ（+24kg少なく）/軽め（回復15分）を週1推奨で上積み（量↔重さは週替わり波状）。サプリ確認：クレアチン（食事記録から自動チェック）・ビタミンD。<br>
-          糖質は適量帯で表示（体重連動・帯上端はハードリミットではない。血糖対策は質とタイミングで）。食材ペース：鯖缶・青魚2・ナッツ3・きのこ2・納豆/豆腐3・貝/レバー1・海藻3／週（月曜始まり・日曜締めの固定週。習慣化済みの乳製品・果物・緑黄色野菜・卵は枠から卒業）。<br>
+          糖質は適量帯で表示（体重連動・帯上端はハードリミットではない。血糖対策は質とタイミングで）。食材ペース：鯖缶・青魚2・ナッツ3・きのこ2・納豆/豆腐3・貝/レバー1・海藻3・柑橘/C源5／週（月曜始まり・日曜締めの固定週。習慣化済みの乳製品・緑黄色野菜・卵は枠から卒業）。<br>
           データ保存：この端末＋（同期設定時）あなたのGitHub秘密Gist。Anthropic・GitHub以外の外部には何も送信しません。
         </div>
       </div>
@@ -3145,6 +3333,23 @@ function bindEvents() {
 
   document.querySelectorAll("[data-del]").forEach((b) =>
     b.addEventListener("click", () => removeFood(Number(b.dataset.del))));
+
+  // v5.7 §4 スープ残しトグル（任意入力・塩分の簡易監査用。即時再描画はしない＝硬直対策の文法に合わせる）
+  document.querySelectorAll("[data-soup]").forEach((b) =>
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const i = Number(b.dataset.soup);
+      const key = toKey(cursor);
+      const day = getDay(key);
+      const foods = day.foods.map((f, idx) => {
+        if (idx !== i) return f;
+        const nf = Object.assign({}, f);
+        if (nf.soupLeft) delete nf.soupLeft; else nf.soupLeft = true;
+        return nf;
+      });
+      updateDayQuiet(key, { foods });
+      renderSoon();
+    }));
 
   document.querySelectorAll("[data-ftime]").forEach((b) =>
     b.addEventListener("click", () => {
@@ -3303,6 +3508,14 @@ function bindEvents() {
     const js = cfg.judgments.map((x) => Object.assign({}, x));
     const j = js.find((x) => x.month === ym);
     if (!j || j.approved || j.verdict === "cruise" || j.verdict === "stop") return;
+    if (j.boxRate !== undefined) {
+      // v5.7 維持モード：承認＝帯シフト±10g/日（係数は触らない）
+      const dg = j.verdict === "tailwind" ? 10 : -10;
+      j.approved = true; j.applied_band_delta_g = dg;
+      saveBulk({ maint_offset_g: (cfg.maint_offset_g || 0) + dg, judgments: js });
+      render();
+      return;
+    }
     const delta = j.verdict === "tailwind" ? 0.5 : -0.5;
     const coef = Object.assign({}, cfg.coef);
     coef.c_rest = Math.round((coef.c_rest + delta) * 10) / 10;
