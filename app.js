@@ -1395,6 +1395,7 @@ function applyFoodMaster(items) {
     const out = Object.assign({}, f, { p: Math.max(0, Math.round(Number(m.p) || 0)), c: Math.max(0, Math.round(Number(m.c) || 0)), src: "master" });
     for (const k of ["veg", "omega3", "fiber", "cat"]) if (m[k] != null) out[k] = m[k]; // チップ系フラグはマスタ側の指定があるときだけ上書き
     if (m.fb != null && !isNaN(Number(m.fb))) out.fb = Math.max(0, Math.round(Number(m.fb))); // v5.7：公式の食物繊維gがあれば採用
+    if (m.displayName) out.name = String(m.displayName); // レシピ系マスタ用：登録名で表示（例：クレアチン入りを品名に含めて自動チェックを効かせる）
     return out;
   });
 }
