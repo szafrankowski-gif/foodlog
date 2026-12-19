@@ -1166,6 +1166,8 @@ function waistCount(ym) {
 }
 // ---- v5.8 §5 月次レポート（kcalを使うのはここだけ。日次の表示・収支計算はしない） ----
 const kcalOfFood = (x) => 4 * (Number(x.c) || 0) + 4 * (Number(x.p) || 0) + 9 * (Number(x.f) || 0); // アルコールは含めない
+// 2026-12-19本人決定で§4を反転：既定＝集計対象。曖昧な日だけcomplete:falseで除外する（complete:trueも従来どおり有効）
+const dayComplete = (dd) => !!dd && (dd.foods || []).length > 0 && dd.complete !== false;
 function w7n(endDate) {
   let sum = 0, n = 0;
   for (let i = 0; i < 7; i++) {
@@ -1182,11 +1184,11 @@ function maintCalorie(ym) {
   for (const k of Object.keys(data)) {
     if (!isDayKey(k) || !k.startsWith(ym + "-")) continue;
     const dd = data[k];
-    if (dd.complete !== true || !(dd.foods || []).length) continue;
+    if (!dayComplete(dd)) continue;
     n++;
     sum += dd.foods.reduce((a, x) => a + kcalOfFood(x), 0);
   }
-  if (n < 20) return { ok: false, reason: `完了日${n}日（20日以上で計算）` };
+  if (n < 20) return { ok: false, reason: `集計対象日${n}日（20日以上で計算）` };
   const cur = w7n(monthEnd(ym)), prev = w7n(monthEnd(prevYm(ym)));
   if (cur.n < 4 || prev.n < 4) return { ok: false, reason: "体重記録不足（前月末・当月末の各7日窓に4日以上）" };
   const delta = cur.avg - prev.avg;
@@ -1203,7 +1205,7 @@ function monthKpi(ym) {
   for (const k of Object.keys(data)) {
     if (!isDayKey(k) || !k.startsWith(ym + "-")) continue;
     const dd = data[k];
-    if (dd.complete !== true) continue;
+    if (!dayComplete(dd)) continue;
     completeN++;
     let dayFat = 0;
     for (const x of (dd.foods || [])) {
@@ -1414,9 +1416,9 @@ function judgmentExportText(j) {
       `腹囲測定：${j.waistN ?? 0}回/月`,
       `W（体重ペースkg/月）：${j.W ?? "データ不足"}／F（体脂肪7日平均%）：${j.F ?? "—"}`,
       (() => { const mc = maintCalorie(j.month); return mc.ok
-        ? `維持kcal推定：${mc.est}kcal/日（摂取平均${mc.avgIn}・Δ${mc.delta >= 0 ? "+" : ""}${mc.delta}kg・完了日${mc.n}日）※foodlog単位のkcal。絶対値は1〜2割ずれうる。月どうしの比較用・±150kcal幅で読む`
+        ? `維持kcal推定：${mc.est}kcal/日（摂取平均${mc.avgIn}・Δ${mc.delta >= 0 ? "+" : ""}${mc.delta}kg・集計対象${mc.n}日）※foodlog単位のkcal。絶対値は1〜2割ずれうる。月どうしの比較用・±150kcal幅で読む`
         : `維持kcal推定：—（${mc.reason}）`; })(),
-      (() => { const k2 = monthKpi(j.month); return `記録KPI：量未記載${k2.assumedPct ?? "—"}%・写真${k2.photoPct ?? "—"}%・マスタ${k2.masterPct ?? "—"}%（kcal比）・完了${k2.completeN}/${k2.dim}日／脂質：月平均${k2.fatAvg ?? "—"}g・下限充足${k2.fatFloorPct ?? "—"}%`; })(),
+      (() => { const k2 = monthKpi(j.month); return `記録KPI：量未記載${k2.assumedPct ?? "—"}%・写真${k2.photoPct ?? "—"}%・マスタ${k2.masterPct ?? "—"}%（kcal比）・集計対象${k2.completeN}/${k2.dim}日／脂質：月平均${k2.fatAvg ?? "—"}g・下限充足${k2.fatFloorPct ?? "—"}%`; })(),
       `weight_ref：${G.wr ?? "—"}kg／係数：C ${cfg.coef.c_rest}/${cfg.coef.c_training}・帯シフト ${cfg.maint_offset_g >= 0 ? "+" : ""}${cfg.maint_offset_g}g/日`,
       `現在の目標：P ${G.pBase}/${G.pTrain}g・C適量帯下端 ${G.cRest}/${G.cTrain}g`,
       `判定基準：上抜け＝月末7日平均が箱の上→帯−10g提案／下抜け＝箱の下→帯+10g提案／STOP＝体脂肪${cfg.exit_lines.fat_stop}% かつ 腹囲${cfg.exit_lines.waist_base + cfg.exit_lines.waist_stop_delta}cm以上`,
@@ -2404,7 +2406,7 @@ function renderLog() {
             const kpi = monthKpi(j.month);
             return `維持kcal推定：${mc.ok ? `<b class="mono" style="color:var(--text)">${mc.est}</b> kcal/日（摂取平均${mc.avgIn}・Δ${mc.delta >= 0 ? "+" : ""}${mc.delta}kg）` : `—（${esc(mc.reason)}）`}<br>
             ${mc.ok ? `<span style="font-size:11.5px">foodlog単位のkcalです。絶対値は1〜2割ずれることがあります。月どうしを同じ物差しで比べるための数字で、±150kcal程度の幅で読んでください。</span><br>` : ""}
-            記録KPI：量未記載${kpi.assumedPct ?? "—"}%・写真${kpi.photoPct ?? "—"}%・マスタ${kpi.masterPct ?? "—"}%（kcal比）・完了<b class="mono" style="color:var(--text)">${kpi.completeN}</b>/${kpi.dim}日<br>
+            記録KPI：量未記載${kpi.assumedPct ?? "—"}%・写真${kpi.photoPct ?? "—"}%・マスタ${kpi.masterPct ?? "—"}%（kcal比）・集計対象<b class="mono" style="color:var(--text)">${kpi.completeN}</b>/${kpi.dim}日<br>
             脂質：月平均${kpi.fatAvg ?? "—"}g・下限充足${kpi.fatFloorPct ?? "—"}%（f_floor×体重7日平均との比較）<br>`;
           })()}` : `W 体重ペース：<b class="mono" style="color:var(--text)">${j.W ?? "—"}</b> kg/月（減速&gt;+0.7／加速&lt;+0.5）<br>
           F 体脂肪変化：<b class="mono" style="color:var(--text)">${j.F ?? "—"}</b> pt/月（減速は+0.3が2ヶ月連続／加速はF≤0）<br>
@@ -2892,24 +2894,12 @@ function renderLog() {
     })()}
 
     ${(() => {
-      // v5.8 §4 記録完了の印（自動判定なし・1タップ）。前日が未設定なら今日の画面で一度だけ聞く
-      const askKey = (() => {
-        if (!isToday) return null;
-        const y = new Date(cursor); y.setDate(y.getDate() - 1);
-        const yk = toKey(y);
-        const yd = data[yk];
-        if (!yd || !(yd.foods || []).length || yd.complete != null) return null;
-        try { if (localStorage.getItem("mealog:completeask:" + yk)) return null; } catch (e) {}
-        return yk;
-      })();
+      // v5.8 §4（2026-12-19本人決定で反転）：既定＝集計対象。曖昧な日だけ1タップで月次集計から除外する
+      const excluded = day.complete === false;
       return `<div class="section" style="padding-top:0;padding-bottom:8px">
-      ${askKey ? `<div class="card" style="padding:10px 14px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:8px">
-        <span style="font-size:13.5px">昨日（${Number(askKey.split("-")[1])}/${Number(askKey.split("-")[2])}）の記録は揃っていましたか？</span>
-        <span style="flex-shrink:0"><button class="setbtn" data-ydone="${askKey}:1">はい</button> <button class="setbtn ghost" data-ydone="${askKey}:0">いいえ</button></span>
-      </div>` : ""}
       <div class="card" style="padding:10px 14px;display:flex;justify-content:space-between;align-items:center">
-        <span style="font-size:14px;color:${day.complete ? "var(--green)" : "var(--muted)"}">${day.complete ? "✅ この日の記録は揃った" : "⬜ この日の記録は揃った"}</span>
-        <button class="setbtn ${day.complete ? "" : "ghost"}" data-complete>${day.complete ? "済（タップで取り消し）" : "完了にする"}</button>
+        <span style="font-size:13.5px;color:${excluded ? "var(--amber)" : "var(--muted)"}">${excluded ? "🚫 この日は月次集計から除外中" : "📒 記録が曖昧な日は月次集計から除外できます"}</span>
+        <button class="setbtn ${excluded ? "" : "ghost"}" data-complete style="flex-shrink:0">${excluded ? "戻す" : "この日を除外"}</button>
       </div></div>`;
     })()}
 
@@ -3521,20 +3511,12 @@ function bindEvents() {
       renderSoon();
     }));
 
-  // v5.8 §4 記録完了トグル＋前日の確認（1回だけ）
+  // v5.8 §4（反転方式）：曖昧な日の除外トグル。complete:false＝除外、それ以外＝集計対象
   const cmp = $("[data-complete]"); if (cmp) cmp.addEventListener("click", () => {
     const key = toKey(cursor);
-    updateDayQuiet(key, { complete: !getDay(key).complete });
+    updateDayQuiet(key, { complete: getDay(key).complete === false ? null : false });
     renderSoon();
   });
-  document.querySelectorAll("[data-ydone]").forEach((b) =>
-    b.addEventListener("click", () => {
-      const [yk, ans] = String(b.dataset.ydone).split(":");
-      if (!isDayKey(yk)) return;
-      updateDayQuiet(yk, { complete: ans === "1" });
-      try { localStorage.setItem("mealog:completeask:" + yk, "1"); } catch (e) {}
-      renderSoon();
-    }));
 
   document.querySelectorAll("[data-ftime]").forEach((b) =>
     b.addEventListener("click", () => {
