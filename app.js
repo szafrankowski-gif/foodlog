@@ -1070,6 +1070,7 @@ const BULK_DEF = {
   // v5.7 維持モード（2026-12-16登頂→移行）。phaseの実効値はデータ側（bulk_config）が正：ここは未同期時のフォールバックのみ
   phase: "bulk",
   maint_box: { low: 64.0, high: 65.5 }, // 体重の箱（weight_goalの後継。審判は7日平均・単日無罪）
+  portion_defaults: { "白米": 280 }, // v5.8 §3：量未記載時の既定量の初期値（実績statedのgの中央値が優先。白米は250/262/277/281/300/336の中央値）
 };
 const BULK_START_YM = "2026-09"; // v4.2運用開始月（この月末から判定）
 const isDayKey = (k) => /^\d{4}-\d{2}-\d{2}$/.test(k);
@@ -1084,6 +1085,7 @@ function bulkCfg() {
     phase: c.phase || BULK_DEF.phase,
     maint_box: Object.assign({}, BULK_DEF.maint_box, c.maint_box || {}),
     maint_offset_g: Number(c.maint_offset_g) || 0, // 維持の月次判定で承認された帯シフト（±10g/日単位の累積）
+    portion_defaults: Object.assign({}, BULK_DEF.portion_defaults, c.portion_defaults || {}),
   });
 }
 const isMaintPhase = () => bulkCfg().phase === "maintenance";
@@ -1161,6 +1163,67 @@ function waistCount(ym) {
     if (w != null && w !== "" && !isNaN(Number(w))) n++;
   }
   return n;
+}
+// ---- v5.8 §5 月次レポート（kcalを使うのはここだけ。日次の表示・収支計算はしない） ----
+const kcalOfFood = (x) => 4 * (Number(x.c) || 0) + 4 * (Number(x.p) || 0) + 9 * (Number(x.f) || 0); // アルコールは含めない
+function w7n(endDate) {
+  let sum = 0, n = 0;
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(endDate); d.setDate(d.getDate() - i);
+    const v = data[toKey(d)] && data[toKey(d)].weight;
+    if (v != null && v !== "" && !isNaN(Number(v))) { sum += Number(v); n++; }
+  }
+  return { avg: n ? sum / n : null, n };
+}
+// §5-1 維持カロリーの逆算（完了日20日以上・前月末/当月末の7日窓に体重4日以上。初回は2027年1月分から）
+function maintCalorie(ym) {
+  if (ym < "2027-01") return { ok: false, reason: "初回は2027年1月分から（移行直後はグリコーゲン・水分変動が混ざるため）" };
+  let sum = 0, n = 0;
+  for (const k of Object.keys(data)) {
+    if (!isDayKey(k) || !k.startsWith(ym + "-")) continue;
+    const dd = data[k];
+    if (dd.complete !== true || !(dd.foods || []).length) continue;
+    n++;
+    sum += dd.foods.reduce((a, x) => a + kcalOfFood(x), 0);
+  }
+  if (n < 20) return { ok: false, reason: `完了日${n}日（20日以上で計算）` };
+  const cur = w7n(monthEnd(ym)), prev = w7n(monthEnd(prevYm(ym)));
+  if (cur.n < 4 || prev.n < 4) return { ok: false, reason: "体重記録不足（前月末・当月末の各7日窓に4日以上）" };
+  const delta = cur.avg - prev.avg;
+  const dim = monthEnd(ym).getDate();
+  const r50 = (v) => Math.round(v / 50) * 50;
+  return { ok: true, est: r50(sum / n - delta * 7700 / dim), avgIn: r50(sum / n), delta: Math.round(delta * 100) / 100, n };
+}
+// §5-2/5-3 精度KPIと脂質下限の実測（完了日のfoodsをkcalベースで集計）
+function monthKpi(ym) {
+  const dim = monthEnd(ym).getDate();
+  const el = bulkCfg().coef;
+  let total = 0, assumed = 0, photo = 0, master = 0, completeN = 0;
+  let fatSum = 0, fatDays = 0, floorHit = 0, floorBase = 0;
+  for (const k of Object.keys(data)) {
+    if (!isDayKey(k) || !k.startsWith(ym + "-")) continue;
+    const dd = data[k];
+    if (dd.complete !== true) continue;
+    completeN++;
+    let dayFat = 0;
+    for (const x of (dd.foods || [])) {
+      const kc = kcalOfFood(x);
+      total += kc;
+      if (x.basis === "assumed") assumed += kc;
+      else if (x.basis === "photo") photo += kc;
+      else if (x.basis === "master" || x.src === "master") master += kc;
+      dayFat += Number(x.f) || 0;
+    }
+    if ((dd.foods || []).length) { fatSum += dayFat; fatDays++; }
+    const [y, m, d] = k.split("-").map(Number);
+    const w = weightMA7(new Date(y, m - 1, d));
+    if (w != null) { floorBase++; if (dayFat >= el.f_floor * w) floorHit++; }
+  }
+  const pct = (v) => total > 0 ? Math.round(v / total * 100) : null;
+  return { dim, completeN,
+    assumedPct: pct(assumed), photoPct: pct(photo), masterPct: pct(master),
+    fatAvg: fatDays ? Math.round(fatSum / fatDays) : null,
+    fatFloorPct: floorBase ? Math.round(floorHit / floorBase * 100) : null };
 }
 // トレ後2時間以内のC集計（§1）：その日の最後の挙上記録時刻を起点に、2時間以内の食事Cを合算
 function postTrainCarb(day) {
@@ -1350,6 +1413,10 @@ function judgmentExportText(j) {
       `挙上トレンド：${j.e1rm ? `${j.e1rm.up}/${j.e1rm.total}種目が推定1RM前進` : "—"}（Epley・kg主軸種目）`,
       `腹囲測定：${j.waistN ?? 0}回/月`,
       `W（体重ペースkg/月）：${j.W ?? "データ不足"}／F（体脂肪7日平均%）：${j.F ?? "—"}`,
+      (() => { const mc = maintCalorie(j.month); return mc.ok
+        ? `維持kcal推定：${mc.est}kcal/日（摂取平均${mc.avgIn}・Δ${mc.delta >= 0 ? "+" : ""}${mc.delta}kg・完了日${mc.n}日）※foodlog単位のkcal。絶対値は1〜2割ずれうる。月どうしの比較用・±150kcal幅で読む`
+        : `維持kcal推定：—（${mc.reason}）`; })(),
+      (() => { const k2 = monthKpi(j.month); return `記録KPI：量未記載${k2.assumedPct ?? "—"}%・写真${k2.photoPct ?? "—"}%・マスタ${k2.masterPct ?? "—"}%（kcal比）・完了${k2.completeN}/${k2.dim}日／脂質：月平均${k2.fatAvg ?? "—"}g・下限充足${k2.fatFloorPct ?? "—"}%`; })(),
       `weight_ref：${G.wr ?? "—"}kg／係数：C ${cfg.coef.c_rest}/${cfg.coef.c_training}・帯シフト ${cfg.maint_offset_g >= 0 ? "+" : ""}${cfg.maint_offset_g}g/日`,
       `現在の目標：P ${G.pBase}/${G.pTrain}g・C適量帯下端 ${G.cRest}/${G.cTrain}g`,
       `判定基準：上抜け＝月末7日平均が箱の上→帯−10g提案／下抜け＝箱の下→帯+10g提案／STOP＝体脂肪${cfg.exit_lines.fat_stop}% かつ 腹囲${cfg.exit_lines.waist_base + cfg.exit_lines.waist_stop_delta}cm以上`,
@@ -1382,7 +1449,9 @@ function matchFoodMaster(name) {
   if (!n) return null;
   for (const m of foodMaster) {
     if (!m || !m.name || m.p == null || m.c == null) continue;
+    // v5.8 §6：一致に限る（name/displayName/aliases＋brand合成の正規化一致のみ。部分一致・あいまい一致はしない）
     const cands = [m.name].concat(Array.isArray(m.aliases) ? m.aliases : []);
+    if (m.displayName) cands.push(m.displayName);
     if (m.brand) cands.push(m.brand + m.name, m.name + "（" + m.brand + "）");
     if (cands.some((c) => fmNorm(c) === n)) return m;
   }
@@ -1395,6 +1464,8 @@ function applyFoodMaster(items) {
     const out = Object.assign({}, f, { p: Math.max(0, Math.round(Number(m.p) || 0)), c: Math.max(0, Math.round(Number(m.c) || 0)), src: "master" });
     for (const k of ["veg", "omega3", "fiber", "cat"]) if (m[k] != null) out[k] = m[k]; // チップ系フラグはマスタ側の指定があるときだけ上書き
     if (m.fb != null && !isNaN(Number(m.fb))) out.fb = Math.max(0, Math.round(Number(m.fb))); // v5.7：公式の食物繊維gがあれば採用
+    if (m.f != null && !isNaN(Number(m.f))) out.f = Math.max(0, Math.round(Number(m.f))); // v5.8 §1：公式の脂質gがあれば採用
+    out.basis = "master"; // v5.8 §2：量の根拠
     if (m.displayName) out.name = String(m.displayName); // レシピ系マスタ用：登録名で表示（例：クレアチン入りを品名に含めて自動チェックを効かせる）
     return out;
   });
@@ -1409,6 +1480,9 @@ const NUTRITION_RULES = `各品目について次を判定：
 - fiber: 食物繊維が豊富か(海藻/きのこ/豆類/野菜/全粒穀物/玄米等ならtrue)
 - cat: 食材カテゴリ。鯖の缶詰なら"saba"、それ以外の魚(鮭/いわし/あじ/さんま/白身魚/生魚/焼き魚、および鯖の生・焼き)なら"fish"、ツナ缶なら"tuna"、牛・ラム等の赤身肉(焼肉/ステーキ/牛丼含む)なら"red"、貝類(あさり/牡蠣/しじみ/ホタテ等)なら"shell"、鶏レバー・レバー(焼き鳥のレバー串含む)なら"liver"、いずれでもなければ""(空文字)
 - fb: 食物繊維g(整数・概算。例：ご飯茶碗1杯=1、玄米茶碗1杯=3、納豆1パック=3、野菜小鉢=2、きのこ類=2、海藻=1、さつまいも100g=2。繊維がほぼ無い食品は0)
+- f: 脂質g(整数・概算。炒め物・揚げ物は調理油も含める)
+- g: その品の重さg(整数)。入力に量の記載があればそのg(ml≒g扱い。個数・枚数・杯は重さに換算)。記載がなければ仮定した重さのg。重さに換算しにくい品はnull
+- basis: 量の根拠。入力に量の記載(g・ml・個・枚・本・杯・缶・パック・大さじ等)があれば"stated"、なければ"assumed"
 - t: 食べた時刻。本文に時刻の記載があれば"HH:MM"形式（例：「21時に」→"21:00"、「昼12時半」→"12:30"）。記載がなければnull
 重要——重量と栄養素を混同しない：
 - 品名に添えられたg数（「白米258g」「鶏むね200g」等）は食材の重さであり、栄養素の量ではない。重さが分かる場合は成分換算に使う（例：炊いた白米258g→c約95・p約6、鶏むね肉200g→p約44）。糖質gを食材の重さと同じ値にしない。
@@ -1417,10 +1491,37 @@ const NUTRITION_RULES = `各品目について次を判定：
 - 黒糖フークレエ（ヤマザキ・5切れ入り）：1切れ＝p2・c28／丸ごと1個＝p11・c139
 - オイコス（123g）：無印・プレーン・砂糖不使用・無糖＝p13・c6／加糖・ストロベリー等フレーバー付き＝p11・c12
 - きなこ餅：1個＝p3・c27（切り餅1個＋きなこ砂糖）
-- ご飯類（白米・玄米）で量の記載がない場合：茶碗1杯（炊きあがり200g）として換算する（白米＝p5・c74、玄米＝p6・c68）。大盛り・丼と明記されたときだけ1.5倍
+- ご飯類（白米・玄米）で量の記載がない場合：末尾の「実績既定量」にあればその重さ、なければ茶碗1杯（炊きあがり200g）を仮定して換算する。大盛り・丼と明記されたときだけ1.5倍
 - ご飯類のg表記は炊きあがり（茶碗に盛った状態）の重さとして換算する。生米として換算しない（炊いた白米100g＝p3・c37、炊いた玄米100g＝p3・c34。例：玄米230g→p6・c79）
-出力はJSON配列のみ。各要素は {"name":品名,"p":int,"c":int,"fb":int,"veg":bool,"omega3":bool,"fiber":bool,"cat":string,"t":文字列orNull}。
+出力はJSON配列のみ。各要素は {"name":品名,"p":int,"c":int,"f":int,"fb":int,"g":intOrNull,"basis":"stated"or"assumed","veg":bool,"omega3":bool,"fiber":bool,"cat":string,"t":文字列orNull}。
 前置き・説明・コードフェンス・マークダウンは一切不要。`;
+
+// v5.8 §3：量の記載がない品の既定量は本人の実績を優先（statedのgの中央値）。初期値はbulk_config.portion_defaults（白米280g等）
+const portionKey = (name) => String(name || "").normalize("NFKC").replace(/[\d.０-９．]+\s*(g|ｇ|ml|ｍｌ|グラム)/gi, "").replace(/[（(][^（()）]*[)）]/g, "").replace(/\s+/g, "").slice(0, 20);
+function portionDefaults() {
+  const out = Object.assign({}, bulkCfg().portion_defaults || {});
+  const acc = {};
+  for (const k of Object.keys(data)) {
+    if (!isDayKey(k)) continue;
+    for (const fd of ((data[k] && data[k].foods) || [])) {
+      if (fd.basis !== "stated" || !(Number(fd.g) > 0)) continue;
+      const base = portionKey(fd.name);
+      if (!base) continue;
+      (acc[base] = acc[base] || []).push(Number(fd.g));
+    }
+  }
+  for (const b of Object.keys(acc)) {
+    const a = acc[b].sort((x, y) => x - y);
+    out[b] = Math.round(a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2);
+  }
+  return out;
+}
+function portionHint() {
+  const pd = portionDefaults();
+  const keys = Object.keys(pd).slice(0, 12);
+  if (!keys.length) return "";
+  return `\n実績既定量（量の記載がない品はこの重さを仮定し、gにその値を記す）：${keys.map((k) => `${k} ${pd[k]}g`).join("、")}`;
+}
 
 async function callApi(body) {
   const key = apiKey();
@@ -1455,6 +1556,11 @@ function parseItems(raw) {
     const it = { name: String(x.name), p: Math.max(0, Math.round(Number(x.p) || 0)), c: Math.max(0, Math.round(Number(x.c) || 0)) };
     const fb = Math.round(Number(x.fb)); // v5.7 §2：食物繊維g。0も保存する（「概算済みでゼロ」と「未概算」を区別）
     if (Number.isFinite(fb) && fb >= 0) it.fb = fb;
+    const fat = Math.round(Number(x.f)); // v5.8 §1：脂質g（0も保存）
+    if (Number.isFinite(fat) && fat >= 0) it.f = fat;
+    const gw = Math.round(Number(x.g)); // v5.8 §2：量g（記載または仮定。不明はnull＝保存しない）
+    if (Number.isFinite(gw) && gw > 0) it.g = gw;
+    it.basis = x.basis === "stated" ? "stated" : "assumed"; // v5.8 §2：量の根拠（photo/masterは経路側で上書き）
     if (x.veg) it.veg = true;
     if (x.omega3) it.omega3 = true;
     if (x.fiber) it.fiber = true;
@@ -1469,7 +1575,7 @@ async function estimateNutrition(text) {
     messages: [{ role: "user", content:
 `あなたは栄養士です。次の食事メモから品目ごとに推定してください。
 分量の記載(例「玄米150g」「卵2個」)は分量として解釈。分量指定がなければ一般的な1食分で推定。
-${NUTRITION_RULES}
+${NUTRITION_RULES}${portionHint()}
 
 食事メモ：${text}` }],
   });
@@ -1482,7 +1588,7 @@ async function estimateFromPhoto(base64, mediaType, hint) {
     { type: "text", text:
 `あなたは栄養士です。この食事写真に写っている品目を特定し、それぞれの栄養を推定してください。
 例外：写真が料理そのものではなく、食品パッケージ・メニュー・栄養成分表示（エネルギー/たんぱく質/脂質/炭水化物の表やスクリーンショット）の場合は、推定ではなく表示されている値を使って1品として返す。nameは画面から読める商品名（読めなければ補足メモの名前）、pはたんぱく質g・cは炭水化物gを四捨五入した整数。
-${hint ? "補足メモ：" + hint + "\n" : ""}${NUTRITION_RULES}` },
+${hint ? "補足メモ：" + hint + "\n" : ""}${NUTRITION_RULES}${portionHint()}` },
   ];
   const raw = await callApi({ model: MODEL_PHOTO, max_tokens: 1200, messages: [{ role: "user", content }] });
   return parseItems(raw);
@@ -1542,6 +1648,7 @@ async function fetchBakao(key) {
 - 糖質：${(() => { const f = active ? G.cTrain : G.cRest, cp = carbCapOf(f); return `${carbs}g（適量帯${f}〜${cp}g${carbs < f ? `・帯まであと${f - carbs}g` : carbs > cp ? "・今日は満タン、ここからは明日の分" : "・帯内⛽"}）`; })()}
 - 歩数：${day.steps != null ? day.steps.toLocaleString() + "歩（参考値。目標や警告には使わない。ただし休養日で15,000歩を超えている日は、糖質+40〜50g程度の追加補給に軽く触れてよい。責めない・警告調にしない）" : "記録なし"}
 - サプリ：クレアチン${creatineOn(day) ? "済" : "未"}／ビタミンD${vitdOn(day) ? "済" : "未"}（クレアチン3〜5gは毎日方針。未の日はごく軽く一言リマインドしてよい。説教はしない）
+- カロリー・kcalの数値には言及しない（日次はC/P中心の方針。エネルギーの扱いは月次レポートの仕事）
 - Zone2有酸素：本日${dayActs(day).includes("aerobic") ? "実施" : "なし"}／今週の速歩等 ${weeklyZone2(key)}分（上限${GOALS.zone2Max}分・増量優先。上限を上回っているときだけ「残りは回復に」と軽く言う。未実施は全く問題にしない。糖質目標には影響しない）
 - 今週の筋トレ：${weeklyTrain(key)}/2回（週2必須・最優先。0回のまま週末に近い時だけ、責めずに枠の置き場を一緒に考える）
 - 柔術復帰ドリル：本日${day.drill ? "実施" : "—"}／今週${weeklyDrill(key)}回（目標1〜2回・3〜5分。未実施を責めない）
@@ -1901,6 +2008,7 @@ async function aiqRun() {
           job.state = "error";
           job.err = job.kind === "photo" ? "写真から品目を読み取れませんでした（✕で取り消し→テキストで補足を）" : "読み取れませんでした（タップで再試行・✕で取り消し）";
         } else {
+          if (job.kind === "photo") items.forEach((i) => { if (i.basis !== "stated") i.basis = "photo"; }); // v5.8 §2：写真経路の根拠
           updateDayQuiet(job.key, { foods: getDay(job.key).foods.concat(stampFoods(applyFoodMaster(items), job.key, job.hhmm)), comment: null });
           aiJobs = aiJobs.filter((j) => j.id !== job.id);
         }
@@ -2018,7 +2126,7 @@ function applySheetResult(job, r) {
     } else if (r.food) {
       // 栄養成分表示のスクショ：表示値をそのまま1品として登録（名前はスクショ→入力欄の順で採用）
       const name = (r.food.name && String(r.food.name).trim()) || (job.text || "").trim() || "栄養表示の食品";
-      const item = applyFoodMaster([{ name, p: Math.max(0, Math.round(Number(r.food.p) || 0)), c: Math.max(0, Math.round(Number(r.food.c) || 0)) }])[0];
+      const item = applyFoodMaster([{ name, p: Math.max(0, Math.round(Number(r.food.p) || 0)), c: Math.max(0, Math.round(Number(r.food.c) || 0)), basis: "stated" }])[0]; // 栄養成分表示＝量の根拠は明記扱い
       updateDayQuiet(job.key, { foods: getDay(job.key).foods.concat(stampFoods([item], job.key, job.hhmm)), comment: null });
       errMsg = `栄養成分表示から「${name}」（P${item.p}／C${item.c}${item.src === "master" ? "・公式値" : ""}）を記録しました。`;
     } else if (r.weight == null && r.muscle == null && r.fatpct == null && r.sleep == null && r.bedtime == null && r.waketime == null && r.rhr == null && r.steps == null && !r.aerobic) {
@@ -2289,7 +2397,16 @@ function renderLog() {
         <div style="font-size:13px;color:var(--muted);margin-top:6px;line-height:1.7">
           ${mj ? `箱内率：<b class="mono" style="color:var(--text)">${j.boxRate ?? "—"}</b>%（7日平均が箱${mbox.low}〜${mbox.high}内にあった日の割合）<br>
           挙上トレンド：<b class="mono" style="color:var(--text)">${j.e1rm ? `${j.e1rm.up}/${j.e1rm.total}` : "—"}</b> 種目が推定1RM前進（kg主軸種目）<br>
-          腹囲測定：<b class="mono" style="color:var(--text)">${j.waistN ?? 0}</b>回/月（週1継続が目安）<br>` : `W 体重ペース：<b class="mono" style="color:var(--text)">${j.W ?? "—"}</b> kg/月（減速&gt;+0.7／加速&lt;+0.5）<br>
+          腹囲測定：<b class="mono" style="color:var(--text)">${j.waistN ?? 0}</b>回/月（週1継続が目安）<br>
+          ${(() => {
+            // v5.8 §5：月次レポート（kcalはこのカードと書き出しの中だけ）
+            const mc = maintCalorie(j.month);
+            const kpi = monthKpi(j.month);
+            return `維持kcal推定：${mc.ok ? `<b class="mono" style="color:var(--text)">${mc.est}</b> kcal/日（摂取平均${mc.avgIn}・Δ${mc.delta >= 0 ? "+" : ""}${mc.delta}kg）` : `—（${esc(mc.reason)}）`}<br>
+            ${mc.ok ? `<span style="font-size:11.5px">foodlog単位のkcalです。絶対値は1〜2割ずれることがあります。月どうしを同じ物差しで比べるための数字で、±150kcal程度の幅で読んでください。</span><br>` : ""}
+            記録KPI：量未記載${kpi.assumedPct ?? "—"}%・写真${kpi.photoPct ?? "—"}%・マスタ${kpi.masterPct ?? "—"}%（kcal比）・完了<b class="mono" style="color:var(--text)">${kpi.completeN}</b>/${kpi.dim}日<br>
+            脂質：月平均${kpi.fatAvg ?? "—"}g・下限充足${kpi.fatFloorPct ?? "—"}%（f_floor×体重7日平均との比較）<br>`;
+          })()}` : `W 体重ペース：<b class="mono" style="color:var(--text)">${j.W ?? "—"}</b> kg/月（減速&gt;+0.7／加速&lt;+0.5）<br>
           F 体脂肪変化：<b class="mono" style="color:var(--text)">${j.F ?? "—"}</b> pt/月（減速は+0.3が2ヶ月連続／加速はF≤0）<br>
           L 挙上前進：<b class="mono" style="color:var(--text)">${j.L}</b>/4種目（加速はL≥2）<br>`}
           ${(() => {
@@ -2452,6 +2569,12 @@ function renderLog() {
           <span class="mono" style="flex-shrink:0;font-size:14px;color:${met ? "var(--green)" : "var(--muted)"}">${fbSum}/${FIBER_GOAL}g${met ? " ✓" : ""}</span>
         </div>`;
       })()}
+      ${(() => {
+        // v5.8 §1 脂質：合計gを小さく数字で出すだけ（バー・警告・色分けなし＝単日無罪）。fを持つ食品がある日だけ表示
+        if (!(day.foods || []).some((x) => x.f != null)) return "";
+        const fSum = (day.foods || []).reduce((a, x) => a + (Number(x.f) || 0), 0);
+        return `<div style="font-size:12px;color:var(--muted);margin-top:6px">脂質 合計 <span class="mono">${fSum}</span>g（評価は月次）</div>`;
+      })()}
     </div>`;
       const gauge = gaugeBig ? `
     <div class="gaugewrap" ${achieved ? `data-gaugetoggle style="cursor:pointer"` : ""}>
@@ -2606,7 +2729,7 @@ function renderLog() {
         return ghost + rows.map((r) => r.o === "f" ? `
           <div class="foodrow">
             <button class="timechip mono" data-ftime="${r.i}" title="タップで時刻を修正">${r.f.t ? esc(r.f.t) : "--:--"}</button>
-            <div class="foodname"><span class="nm">${esc(r.f.name)}</span><span class="badges">${r.f.veg?"🥬":""}${r.f.omega3?"🐟":""}${r.f.fiber?"🌾":""}${r.f.src==="master"?'<span style="font-size:9px;color:var(--muted);border:1px solid var(--muted);border-radius:4px;padding:0 3px;margin-left:3px;vertical-align:1px">公式</span>':""}${SOUP_RE.test(r.f.name||"")?`<button data-soup="${r.i}" style="font-size:10px;padding:1px 7px;margin-left:5px;border-radius:9px;border:1px solid ${r.f.soupLeft?"var(--green)":"var(--muted)"};background:none;color:${r.f.soupLeft?"var(--green)":"var(--muted)"}">${r.f.soupLeft?"スープ残し✓":"スープ残した？"}</button>`:""}</span></div>
+            <div class="foodname"><span class="nm">${esc(r.f.name)}</span><span class="badges">${r.f.veg?"🥬":""}${r.f.omega3?"🐟":""}${r.f.fiber?"🌾":""}${r.f.src==="master"?'<span style="font-size:9px;color:var(--muted);border:1px solid var(--muted);border-radius:4px;padding:0 3px;margin-left:3px;vertical-align:1px">公式</span>':""}${SOUP_RE.test(r.f.name||"")?`<button data-soup="${r.i}" style="font-size:10px;padding:1px 7px;margin-left:5px;border-radius:9px;border:1px solid ${r.f.soupLeft?"var(--green)":"var(--muted)"};background:none;color:${r.f.soupLeft?"var(--green)":"var(--muted)"}">${r.f.soupLeft?"スープ残し✓":"スープ残した？"}</button>`:""}${(r.f.basis==="assumed"||r.f.basis==="photo")&&Number(r.f.g)>0?`<button data-fgram="${r.i}" title="タップでグラム数を修正" style="font-size:10px;padding:1px 7px;margin-left:5px;border-radius:9px;border:1px dashed var(--muted);background:none;color:var(--muted)">約${r.f.g}g（仮定）</button>`:""}</span></div>
             <div class="foodnums">
               <span class="mono" style="color:var(--ice);font-size:17px">${r.f.p}<small style="color:var(--muted)">P</small></span>
               <span class="mono" style="color:var(--muted);font-size:15px">${r.f.c ?? 0}<small>C</small></span>
@@ -2766,6 +2889,28 @@ function renderLog() {
         return `<div class="pacenote" style="margin-top:6px">🪽 増える5条件（直近7日・${onN}灯）：C${lamp(L.c)}${L.c.fact}・ト${lamp(L.t)}${L.t.fact}・P${lamp(L.p)}${L.p.fact}・眠${lamp(L.s)}${L.s.fact}・腹${lamp(L.w)}${L.w.fact}</div>`;
       })()}` : ""}
     </div>`;
+    })()}
+
+    ${(() => {
+      // v5.8 §4 記録完了の印（自動判定なし・1タップ）。前日が未設定なら今日の画面で一度だけ聞く
+      const askKey = (() => {
+        if (!isToday) return null;
+        const y = new Date(cursor); y.setDate(y.getDate() - 1);
+        const yk = toKey(y);
+        const yd = data[yk];
+        if (!yd || !(yd.foods || []).length || yd.complete != null) return null;
+        try { if (localStorage.getItem("mealog:completeask:" + yk)) return null; } catch (e) {}
+        return yk;
+      })();
+      return `<div class="section" style="padding-top:0;padding-bottom:8px">
+      ${askKey ? `<div class="card" style="padding:10px 14px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <span style="font-size:13.5px">昨日（${Number(askKey.split("-")[1])}/${Number(askKey.split("-")[2])}）の記録は揃っていましたか？</span>
+        <span style="flex-shrink:0"><button class="setbtn" data-ydone="${askKey}:1">はい</button> <button class="setbtn ghost" data-ydone="${askKey}:0">いいえ</button></span>
+      </div>` : ""}
+      <div class="card" style="padding:10px 14px;display:flex;justify-content:space-between;align-items:center">
+        <span style="font-size:14px;color:${day.complete ? "var(--green)" : "var(--muted)"}">${day.complete ? "✅ この日の記録は揃った" : "⬜ この日の記録は揃った"}</span>
+        <button class="setbtn ${day.complete ? "" : "ghost"}" data-complete>${day.complete ? "済（タップで取り消し）" : "完了にする"}</button>
+      </div></div>`;
     })()}
 
     <div class="stickybar">
@@ -3349,6 +3494,45 @@ function bindEvents() {
         return nf;
       });
       updateDayQuiet(key, { foods });
+      renderSoon();
+    }));
+
+  // v5.8 §3 仮定量の修正：グラム数を直すと c/p/f/fb を比例で再計算し、basisをstatedへ
+  document.querySelectorAll("[data-fgram]").forEach((b) =>
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const i = Number(b.dataset.fgram);
+      const key = toKey(cursor);
+      const day = getDay(key);
+      const cur = day.foods[i];
+      if (!cur || !(Number(cur.g) > 0)) return;
+      const v = prompt(`「${cur.name}」の重さ（g）を修正\n（比率でP・C・脂質・繊維を再計算します）`, String(cur.g));
+      if (v === null) return;
+      const ng = Math.round(Number(v));
+      if (!Number.isFinite(ng) || ng <= 0) { alert("1以上の数字を入れてください。"); return; }
+      const ratio = ng / Number(cur.g);
+      const foods = day.foods.map((x, idx) => {
+        if (idx !== i) return x;
+        const nf = Object.assign({}, x, { g: ng, basis: "stated" });
+        for (const fld of ["p", "c", "f", "fb"]) if (x[fld] != null) nf[fld] = Math.max(0, Math.round(Number(x[fld]) * ratio));
+        return nf;
+      });
+      updateDayQuiet(key, { foods, comment: null });
+      renderSoon();
+    }));
+
+  // v5.8 §4 記録完了トグル＋前日の確認（1回だけ）
+  const cmp = $("[data-complete]"); if (cmp) cmp.addEventListener("click", () => {
+    const key = toKey(cursor);
+    updateDayQuiet(key, { complete: !getDay(key).complete });
+    renderSoon();
+  });
+  document.querySelectorAll("[data-ydone]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const [yk, ans] = String(b.dataset.ydone).split(":");
+      if (!isDayKey(yk)) return;
+      updateDayQuiet(yk, { complete: ans === "1" });
+      try { localStorage.setItem("mealog:completeask:" + yk, "1"); } catch (e) {}
       renderSoon();
     }));
 
