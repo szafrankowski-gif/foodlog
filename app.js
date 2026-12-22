@@ -815,6 +815,8 @@ const LIFT_DEF = [
   { id: "deckfly",   label: "デッキフライ",     gym: true, loads: gymLoads("lb", 20, 200, 10) }, // Paramount製スタック：刻印はポンド（20〜200・10刻み）
   { id: "latpull",   label: "ラットプル",       gym: true, loads: gymLoads("段", 1, 14, 1) },
   { id: "pulleyrow", label: "プーリーロウ",     gym: true, loads: gymLoads("kg", 5, 70, 5) },
+  { id: "rowingM",   label: "ローイングマシン", gym: true, loads: gymLoads("kg", 5, 80, 5) }, // 2026-12-22〜 プーリーロウの代替で試行中
+  { id: "dbpress",   label: "ダンベルプレス",   gym: true, loads: gymLoads("kg", 5, 40, 2.5) }, // 2026-12-22〜 新種目（片手の重量を記録）
   { id: "machcurl",  label: "マシンカール",     gym: true, loads: gymLoads("kg", 10, 80, 5) }, // kg刻印スタック（10〜80kg・5刻み）を実機写真で確認
   { id: "situp",     label: "シットアップ",     gym: true, loads: gymLoads("lb", 20, 170, 10) }, // Paramount製スタック：刻印はポンド（20〜170・10刻み）
   { id: "sidebend",  label: "サイドベント",     gym: true, loads: gymLoads("kg", 5, 50, 5) }, // 腹斜筋。シットアップの代替枠（2026-12-06〜・用紙は手書き行）
@@ -849,7 +851,7 @@ const GYM_SHEET_EXES = {
 };
 const liftLabelOf = (ex) => { const d = LIFT_DEF.find((e) => e.id === ex); return d ? d.label : ex; };
 // 挙上カードの種目チップを当日のactで絞る（ジム日はそのジムの種目、自宅系・act無しは自宅種目。カスタム種目は常に表示）
-const GYM_A_LIFTS = ["benchM", "inclineM", "deckfly", "latpull", "pulleyrow", "machcurl", "situp", "sidebend", "backext"]; // inclineM/backextは2026-12-11（v5.5追補）から
+const GYM_A_LIFTS = ["benchM", "inclineM", "dbpress", "deckfly", "latpull", "pulleyrow", "rowingM", "machcurl", "situp", "sidebend", "backext"]; // inclineM/backextは2026-12-11（v5.5追補）、rowingM/dbpressは2026-12-22から
 const GYM_B_LIFTS = ["squat", "legcurl", "legext", "backpress", "sideraise", "pressdown", "calfgym", "standingrow", "deadlift", "deadliftM"]; // 2026-12-01〜 legpress→スミスsquat（過去表示用にlegpress定義は残す）。standingrow/deadlift系は2026-12-10〜
 const HOME_LIFTS = ["swing1", "swing", "kbdl", "pullup", "dips", "pullapart", "cossack", "sideplank"];
 function liftChoicesFor(dd) {
@@ -1759,6 +1761,8 @@ const GYM_SHEET_MAP = [
   [/スタンディング/, "standingrow"], // 「ロー」単独（→プーリーロウ）より先に判定する
   [/マシン.?デッド|デッド.?マシン/, "deadliftM"], // マシン版は床引きより先に判定
   [/デッドリフト|デッド|^DL$/i, "deadlift"],
+  [/ローイング/, "rowingM"], // 「ロー」単独（→プーリーロウ）より先に判定
+  [/ダンベル.?プレス/, "dbpress"],
   [/プーリー|ロウ|ロー/, "pulleyrow"],
 ];
 // 読み取ったジム用紙を記録に反映：挙上（最終セットのみ）＋act＋メニューチェック。対象日は用紙の最新列の日付（読めなければ表示中の日）
