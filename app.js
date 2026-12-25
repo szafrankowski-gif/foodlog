@@ -1716,7 +1716,7 @@ async function extractHealthData(base64, mediaType) {
   ※日付欄が空の列は「次回の予定」なので無視する（数字が書かれていても実施済みではない）
 - rows: その最新列（日付のある列）について、種目ごとに最下段の記入済みセット（3s=90%の行。3sが空欄なら記入のある最後の行）を1件：
   {"name":"用紙の種目名","load":数値,"unit":"kg"または"段"または"枚","reps":数値orNull}
-  単位は用紙の印字・手書きに従う。1つのセルに2つの組が書かれている場合（書き直し・分数状の併記）は、重量が大きい方の組（重い方の重量とその回数）を採用する。3sが空欄のときは必ず1s/2sの最後の記入行を返す。斜線で消された種目・その列が空欄の種目は含めない。手書き数字がどうしても読み分けられない値だけ、その種目ごと省く（推測で埋めない）。
+  単位は用紙の印字・手書きに従う。1つのセルに2つの組が書かれている場合（書き直し・分数状の併記）は、重量が大きい方の組（重い方の重量とその回数）を採用する。例外：ダンベルカール（コンセントレーション）行で同じ重量に「x/y」と回数が2つ並ぶ場合は右腕/左腕の回数であり、少ない方の回数を採用する。3sが空欄のときは必ず1s/2sの最後の記入行を返す。斜線で消された種目・その列が空欄の種目は含めない。手書き数字がどうしても読み分けられない値だけ、その種目ごと省く（推測で埋めない）。
 ジム用紙でなければ "gym" はnull。
 
 例外2：写真が食品の栄養成分表示やパッケージ（エネルギー・たんぱく質・脂質・炭水化物の表やそのスクリーンショット）の場合は、上記の項目と"gym"はすべてnullにして "food" に以下を返す：
@@ -3849,6 +3849,18 @@ if ("serviceWorker" in navigator) {
 }
 
 // 起動
+// 復帰時の自動同期（2026-12-25本人依頼）：アプリに戻った瞬間に他端末・チャット側の書き込みを取り込む（完全再起動を不要に）
+let lastFocusSync = 0;
+function syncOnReturn() {
+  if (typeof document !== "undefined" && document.hidden) return;
+  const now = Date.now();
+  if (now - lastFocusSync < 60000) return; // 60秒スロットル
+  lastFocusSync = now;
+  if (ghToken()) syncNow();
+}
+document.addEventListener("visibilitychange", syncOnReturn);
+window.addEventListener("focus", syncOnReturn);
+
 load();
 aiqLoad();
 // 起動時同期：初回pullが終わるまでpushしない（他端末のデータ保護）
