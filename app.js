@@ -1512,6 +1512,7 @@ function portionDefaults() {
     if (!isDayKey(k)) continue;
     for (const fd of ((data[k] && data[k].foods) || [])) {
       if (fd.basis !== "stated" || !(Number(fd.g) > 0)) continue;
+      if (/[0-9０-９]+\s*(つ|個|本|枚|杯|貫|切れ|パック|袋|尾|粒)/.test(String(fd.name || ""))) continue; // 「目玉焼き2つ」等のgは複数個分＝1人前の既定量として学習しない
       const base = portionKey(fd.name);
       if (!base) continue;
       (acc[base] = acc[base] || []).push(Number(fd.g));
